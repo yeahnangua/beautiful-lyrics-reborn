@@ -120,13 +120,13 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
       }
     }
     if (!selected) throw new Error("No available release");
+    state.build = selected.sha256;
     // Never execute another bundle after evaluation begins: a failing module may
     // already have registered listeners or styles. Reload is the safe recovery.
     const url = runtime.URL.createObjectURL(new Blob([bytes], { type: "text/javascript" }));
     try { await (runtime.importModule ?? (url => import(url)))(url); }
     finally { runtime.URL.revokeObjectURL(url); }
     state.status = "loaded";
-    state.build = selected.sha256;
     state.version = selected.version;
     try { runtime.localStorage.setItem(storageKey, JSON.stringify(selected)); } catch { /* Storage may be unavailable. */ }
     runtime.console.info(`[Beautiful Lyrics Reborn] ${selected.version} (${selected.sha256.slice(0, 16)})`);
@@ -166,4 +166,4 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
   }
 }
 
-await startReleaseLoader({"schema":1,"version":"5.4.0","sha256":"74da15c0d57655d0ae5c7b72eadbfb7eda2e69517d619dded38720d08842c97f","file":"beautiful-lyrics-reborn.74da15c0d57655d0.mjs","fullscreen":{"api":2,"sha256":"bbc9d00ec5c21a3d3d15082d4fb4fd2378cda3946b168d4feb3070b942a33a9b","file":"beautiful-lyrics-reborn-fullscreen.bbc9d00ec5c21a3d.mjs","assets":{"nebbia":{"file":"beautiful-lyrics-reborn-nebbia.90c46509adeddec9.json","sha256":"90c46509adeddec9d7ae6c42282e2121aefb1522e85009f1b45f01513ffebd2c"}}}});
+await startReleaseLoader({"schema":1,"version":"5.4.0","sha256":"2d6b15320405b16853f0e031bc2300d795a9b057b08972d39e91e03020243d84","file":"beautiful-lyrics-reborn.2d6b15320405b168.mjs","fullscreen":{"api":2,"sha256":"30fa673fa6fd27eb7b2cdbac14a1e0010273c563b25ea15b9c63f53ba6796376","file":"beautiful-lyrics-reborn-fullscreen.30fa673fa6fd27eb.mjs","assets":{"nebbia":{"file":"beautiful-lyrics-reborn-nebbia.90c46509adeddec9.json","sha256":"90c46509adeddec9d7ae6c42282e2121aefb1522e85009f1b45f01513ffebd2c"},"cappella":{"file":"beautiful-lyrics-reborn-cappella.74dad26dec89292b.json","sha256":"74dad26dec89292bfca2833b25d175cc1a803d10880923c037dfcd67970f6d76"}}}});

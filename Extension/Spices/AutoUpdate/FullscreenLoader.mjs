@@ -51,8 +51,31 @@ export function createFullscreenLoader(release, runtime = globalThis) {
       const controllers = origins.map(() => new AbortController());
       const cancel = () => controllers.forEach(c => c.abort(signal.reason));
       signal.addEventListener("abort", cancel, { once: true });
+      // Give the primary a head start; a stalled body can still trigger the backup.
+      const backupSignal = controllers[1].signal;
+      let startBackup;
+      const backup = new Promise((resolve, reject) => {
+        let started = false;
+        const cleanup = () => {
+          clearTimeout(timer);
+          backupSignal.removeEventListener("abort", onAbort);
+        };
+        const onAbort = () => { cleanup(); reject(backupSignal.reason); };
+        startBackup = () => {
+          if (started || backupSignal.aborted) return;
+          started = true;
+          cleanup();
+          resolve(download(origins[1], backupSignal));
+        };
+        const timer = setTimeout(startBackup, 1500);
+        backupSignal.addEventListener("abort", onAbort, { once: true });
+      });
+      const primary = download(origins[0], controllers[0].signal).catch(error => {
+        if (!backupSignal.aborted) startBackup();
+        throw error;
+      });
       try {
-        bytes = await Promise.any(origins.map((origin, i) => download(origin, controllers[i].signal)));
+        bytes = await Promise.any([primary, backup]);
       } catch {
         signal.throwIfAborted();
         bytes = await download(cdn, signal);

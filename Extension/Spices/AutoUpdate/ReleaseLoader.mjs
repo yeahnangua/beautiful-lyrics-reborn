@@ -120,13 +120,13 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
       }
     }
     if (!selected) throw new Error("No available release");
+    state.build = selected.sha256;
     // Never execute another bundle after evaluation begins: a failing module may
     // already have registered listeners or styles. Reload is the safe recovery.
     const url = runtime.URL.createObjectURL(new Blob([bytes], { type: "text/javascript" }));
     try { await (runtime.importModule ?? (url => import(url)))(url); }
     finally { runtime.URL.revokeObjectURL(url); }
     state.status = "loaded";
-    state.build = selected.sha256;
     state.version = selected.version;
     try { runtime.localStorage.setItem(storageKey, JSON.stringify(selected)); } catch { /* Storage may be unavailable. */ }
     runtime.console.info(`[Beautiful Lyrics Reborn] ${selected.version} (${selected.sha256.slice(0, 16)})`);

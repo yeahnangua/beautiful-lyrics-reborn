@@ -58,7 +58,7 @@ describe("structured upstream diagnostics", () => {
     const trace = attempt();
     await contextFetch(vi.fn(async () => new Response("ignored", { status: 429 })) as typeof fetch, { trace })(
       "https://example.test/download?accesskey=SECRET&token=PRIVATE", { headers: { Authorization: "Bearer SECRET", Cookie: "PRIVATE" } });
-    expect(trace.upstream).toEqual([{ endpoint: "example.test/download", durationMs: expect.any(Number), status: 429, outcome: "failed" }]);
+    expect(trace.upstream).toEqual([{ endpoint: "example.test/download", durationMs: expect.any(Number), status: 429, outcome: "failed", requested: true }]);
     expect(JSON.stringify(trace)).not.toMatch(/SECRET|PRIVATE|accesskey|Authorization|Cookie/);
   });
   it("tracks retries and distinguishes body timeouts from cancellation", async () => {

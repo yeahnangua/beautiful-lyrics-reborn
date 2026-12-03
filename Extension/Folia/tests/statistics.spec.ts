@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { dashboardHtml as html } from '../../../Server/src/dashboard';
-const excludedCacheRows = [
+const extraCacheRows = [
   {cacheVersion:'workers-cache-v1',cache:'hit',outcome:'cancelled',count:'100'},
   {cacheVersion:'workers-cache-v2',cache:'miss',outcome:'cancelled',count:'100'},
   {cacheVersion:'workers-cache-v1',cache:'bypass',outcome:'none',count:'100'},
@@ -26,9 +26,9 @@ const data = {
       {cacheVersion:'workers-cache-v2',cache:'miss',outcome:'failed',count:'1'},
       {cacheVersion:'workers-cache-v3',cache:'hit',outcome:'success',count:'2'},
       {cacheVersion:'workers-cache-v3',cache:'miss',outcome:'success',count:'3'},
-      ...excludedCacheRows,
+      ...extraCacheRows,
     ],
-    latency:[{origin:'server',kind:'request',avgMs:500,p50Ms:400,p95Ms:900}],trend:[{day:'2026-10-23',origin:'server',kind:'request',dimension:'success',count:10}]},
+    latency:[{origin:'server',kind:'request',avgMs:500,p50Ms:400,p95Ms:900}],trend:[{day:new Date().toISOString().slice(0,10),origin:'client',kind:'fullscreen_first',dimension:'',count:2}]},
 };
 test('statistics displays weighted provider rates, client metrics, empty data and stale range responses safely', async ({ page }) => {
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
@@ -47,9 +47,11 @@ test('statistics displays weighted provider rates, client metrics, empty data an
   await expect(page.locator('#details')).toContainText('20.0%');
   await expect(page.locator('.number').filter({hasText:'客户端缓存'}).locator('strong')).toHaveText('70.0%');
   const serverCache=page.locator('.number').filter({hasText:'服务端缓存率'});
-  await expect(serverCache.locator('strong')).toHaveText('48.0%');
-  await expect(serverCache.locator('p')).toHaveText('命中 12 / 查询 25');
-  await expect(page.locator('.note')).toContainText('从 2026-11-10 上线起，按所选时间范围跨版本累计 Worker 缓存');
+  await expect(serverCache.locator('strong')).toHaveText('5.3%');
+  await expect(serverCache.locator('p')).toHaveText('有歌词结果命中 52.2%');
+  await expect(page.locator('.note')).toContainText('含未命中、绕过和未知');
+  await expect(page.getByRole('columnheader',{name:'采用占比'})).toBeVisible();
+  await expect(page.getByRole('img',{name:'每日首次打开全屏，最高 2 次'})).toBeVisible();
   await expect(page.locator('.ring .arc')).toHaveCount(2);
   await page.getByRole('button',{name:'7 天'}).click();
   await expect.poll(()=>!!delayed).toBe(true);
@@ -75,8 +77,8 @@ test('server cache distinguishes real misses from excluded or unavailable data',
   await page.goto('/statistics-fixture');
   const serverCache=page.locator('.number').filter({hasText:'服务端缓存率'});
   await expect(serverCache.locator('strong')).toHaveText('0.0%');
-  await expect(serverCache.locator('p')).toHaveText('命中 0 / 查询 4');
-  metrics={...metrics,cache:excludedCacheRows};
+  await expect(serverCache.locator('p')).toHaveText('有歌词结果命中 0.0%');
+  metrics={...metrics,cache:extraCacheRows.filter(row=>row.cache!=='bypass'&&row.cache!=='unknown')};
   await page.getByRole('button',{name:'7 天'}).click();
   await expect(serverCache.locator('strong')).toHaveText('暂无数据');
   metrics={...data.metrics,available:false};

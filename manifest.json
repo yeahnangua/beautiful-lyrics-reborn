@@ -1,7 +1,7 @@
 {
   "name": "Beautiful Lyrics Reborn",
   "description": "A revived Beautiful Lyrics Spicetify extension with a new lyrics Worker backend and third-party lyric fallbacks.",
-  "preview": "Marketing/Marketplace/Thumbnail.gif",
+  "preview": "Marketing/Marketplace/Thumbnail.webp",
   "main": "Extension/Builds/Release/beautiful-lyrics-reborn.mjs",
   "readme": "README.md",
   "authors": [

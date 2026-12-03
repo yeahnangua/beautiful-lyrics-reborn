@@ -13,7 +13,7 @@ describe("statistics caching", () => {
     const b=cachedStatistics(new Request("https://stats.test/stats?days=30&ignored=b"),limiter,generate);
     await vi.waitFor(()=>expect(generate).toHaveBeenCalledTimes(1));release();
     const responses=await Promise.all([a,b]);
-    expect(responses[0]!.headers.get("Cache-Control")).toBe("public, max-age=120");
+    expect(responses[0]!.headers.get("Cache-Control")).toBe("public, max-age=600");
     expect(await responses[1]!.json()).toEqual({days:30});
     await cachedStatistics(new Request("https://stats.test/stats?days=30"),limiter,generate);
     expect(generate).toHaveBeenCalledTimes(1);

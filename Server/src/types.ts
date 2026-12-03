@@ -176,10 +176,11 @@ export type UpstreamDetails = {
 };
 export type UpstreamEvent = UpstreamDetails & {
   reused?: boolean;
+  requested?: true;
   endpoint: string;
   durationMs: number;
   status?: number;
-  outcome: "pending" | "success" | "failed" | "timeout" | "cancelled";
+  outcome: "pending" | "success" | "none" | "failed" | "timeout" | "cancelled";
 };
 export type ProviderAttempt = {
   selected?: boolean;

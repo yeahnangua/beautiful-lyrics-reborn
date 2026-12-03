@@ -18,7 +18,7 @@
 .folia-track img { width: 36px; height: 36px; object-fit: cover; border-radius: 8px; }
 .folia-track > div { flex: 1; min-width: 0; }
 .folia-track strong, .folia-track span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.folia-track span { color: #a1a1aa; font-size: 11px; }
+.folia-track span { color: #b4b4bd; font-size: 13px; }
 .folia-track button, .folia-transport button { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; border-radius: 50%; }
 .folia-controls button:hover { background: #ffffff18; }
 .folia-controls button.active { color: #bef264; }
@@ -28,7 +28,7 @@
 .folia-controls[data-expanded="true"] .folia-transport { padding-top: 8px; }
 .folia-volume { display: flex; align-items: center; gap: 6px; }
 .folia-volume input { width: 72px; }
-.folia-progress { display: flex; align-items: center; gap: 12px; font-size: 10px; color: #a1a1aa; padding-top: 8px; }
+.folia-progress { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #b4b4bd; padding-top: 8px; }
 .folia-progress input { flex: 1; width: 0; }
 .folia-app input[type="range"] { height: 14px; accent-color: #e4e4e7; cursor: pointer; }
 .folia-panel { position: absolute; right: 20px; top: 76px; bottom: 180px; width: min(360px, calc(100vw - 40px)); z-index: 90; padding: 24px; overflow: auto; border-radius: 24px; background: #18181bf5; box-shadow: 0 16px 80px #0007; border: 1px solid #ffffff18; font-size: 14px; backdrop-filter: blur(24px); }
@@ -52,7 +52,9 @@
 .folia-playlist-row img { width: 36px; height: 36px; object-fit: cover; border-radius: 6px; }
 .folia-playlist-row span { flex: 1; }
 .folia-playlist-row small { color: #a1a1aa; }
-.folia-empty { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 24px; color: #e4e4e7; pointer-events: none; }
+.folia-empty { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 24px; color: #e4e4e7; pointer-events: none; text-align: center; }
+.folia-empty button { pointer-events: auto; margin-top: 12px; padding: 7px 14px; border: 1px solid #ffffff38; border-radius: 8px; background: #09090b80; color: #f4f4f5; font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { .folia-expanded { transition: none; } }
 .folia-static { position: absolute; inset: 60px 10vw 150px; padding: 24px; overflow: auto; text-align: center; background: #09090b60; border-radius: 24px; }
 .folia-static p { margin: 24px 0; white-space: pre-wrap; }
 .folia-static small { font-size: 12px; color: #a1a1aa; }

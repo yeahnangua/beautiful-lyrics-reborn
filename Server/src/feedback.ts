@@ -107,10 +107,13 @@ function reportPayload(input: Record<string, unknown>) {
   if (lyricsHash && !/^[a-f0-9]{64}$/i.test(lyricsHash)) throw new HttpError(400, "Invalid lyrics hash");
   const retrievedAt = text(input.retrievedAt, 40, true);
   if (retrievedAt && !Number.isFinite(Date.parse(retrievedAt))) throw new HttpError(400, "Invalid retrieved time");
+  const extensionBuild = text(input.extensionBuild, 16, true);
+  if (extensionBuild && !/^[a-f0-9]{16}$/.test(extensionBuild)) throw new HttpError(400, "Invalid extension build");
   if (typeof input.fromCache !== "boolean") throw new HttpError(400, "Invalid cache flag");
   return { submissionId, track, category, email, description: text(input.description, 2000, true),
     requestId, lyricsHash, retrievedAt, source: source(input.source), playbackPosition: numeric(input.playbackPosition),
     lyricsOffset: numeric(input.lyricsOffset), extensionVersion: text(input.extensionVersion, 80),
+    ...(extensionBuild ? { extensionBuild } : {}),
     fromCache: input.fromCache, original: snapshot(input.original), displayed: snapshot(input.displayed) };
 }
 async function ingress(request: Request, limiter: RateLimit | undefined): Promise<void> {

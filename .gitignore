@@ -153,6 +153,7 @@ Extension/Builds/Release/bundle@*.*
 Extension/Builds/Release/beautiful-lyrics-reborn.*.mjs
 Extension/Builds/Release/beautiful-lyrics-reborn-fullscreen.*.mjs
 Extension/Builds/Release/beautiful-lyrics-reborn-nebbia.*.json
+Extension/Builds/Release/beautiful-lyrics-reborn-cappella.*.json
 Cloudflare/
 Bot Server Keys/
 Server/.wrangler/

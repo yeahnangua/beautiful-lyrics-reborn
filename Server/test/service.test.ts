@@ -168,8 +168,8 @@ describe("Better Lyrics and Unison service integration", () => {
     const result = await createLyricsService(providers).getLyrics(track.id, "token", track, undefined, { diagnostics });
     expect(result).toMatchObject({ Type: "Syllable", Source: { Provider: "betterlyrics-qq" } });
     expect(diagnostics.attempts).toContainEqual(expect.objectContaining({ provider: "betterlyrics-qq", selected: true }));
-    const scope = vi.mocked(providers.qqmusic.getSyllableLyrics).mock.calls[0]?.[1];
-    expect(scope?.signal?.aborted).toBe(true);
+    expect(providers.qqmusic.getSyllableLyrics).not.toHaveBeenCalled();
+    expect(providers.netease.getSyllableLyrics).not.toHaveBeenCalled();
     expect(providers.betterlyrics.getKugouLyrics).not.toHaveBeenCalled();
   });
   it("retains line-only TTML from the syllable phase without requesting it twice", async () => {
@@ -306,7 +306,7 @@ describe("lyrics service", () => {
     try {
       const providers = createProviders();
       const live = withMatchedTitle(wordLyrics("live"), "Song (Live)");
-      vi.mocked(providers.qqmusic.getSyllableLyrics).mockResolvedValue(live);
+      vi.mocked(providers.spicylyrics.getLyrics).mockResolvedValue(live);
       vi.mocked(providers.kugou.getSyllableLyrics).mockReturnValue(new Promise(() => {}));
       const request = createLyricsService(providers).getLyrics("track", "token", {
         id: "track", name: "Song", artists: ["Artist"]
@@ -639,10 +639,15 @@ describe("lyrics service", () => {
         artists: ["Artist"]
       });
 
-      await vi.advanceTimersByTimeAsync(14_999);
+      let settled = false;
+      void request.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(1_249);
       expect(providers.spotify.getLyrics).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
-      expect(providers.spotify.getLyrics).toHaveBeenCalled();
+      expect(providers.spotify.getLyrics).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(13_749);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
       await expect(request).resolves.toEqual(contentEqual(spotifyLyrics));
       expect(providers.qqmusic.getSyllableLyrics).toHaveBeenCalled();
     } finally {
@@ -1035,7 +1040,7 @@ describe("bounded quality phases", () => {
       let settled = false; void result.then(() => { settled = true; });
       await vi.advanceTimersByTimeAsync(13_999); expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1); expect((await result)?.Type).toBe("Syllable");
-      expect(p.spotify.getLyrics).not.toHaveBeenCalled();
+      expect(p.spotify.getLyrics).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
   });
   it("waits for a late line instead of returning an early static result", async () => {
@@ -1062,7 +1067,7 @@ describe("bounded quality phases", () => {
       expect(vi.mocked(p.spotify.getLyrics).mock.calls[0]![3]?.signal?.aborted).toBe(true);
     } finally { vi.useRealTimers(); }
   });
-  it("ends fully stalled searches after 15 + 10 seconds", async () => {
+  it("ends after the word deadline when the early line probe already timed out", async () => {
     vi.useFakeTimers();
     try {
       const p = createProviders();
@@ -1070,7 +1075,7 @@ describe("bounded quality phases", () => {
       vi.mocked(p.spotify.getLyrics).mockReturnValue(new Promise(() => {}));
       const result = createLyricsService(p).getLyrics("track", "token", track);
       let settled = false; void result.then(() => { settled = true; });
-      await vi.advanceTimersByTimeAsync(24_999); expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(14_999); expect(settled).toBe(false);
       await vi.advanceTimersByTimeAsync(1); expect(await result).toBeUndefined();
       expect(vi.getTimerCount()).toBe(0);
     } finally { vi.useRealTimers(); }
@@ -1172,7 +1177,9 @@ describe("provider attempt diagnostics", () => {
     const pending = createLyricsService(providers).getLyrics("track", "token", record.track, undefined, { diagnostics: record, signal: controller.signal });
     await Promise.resolve();controller.abort();
     expect(await pending).toBeUndefined();
-    expect(record.attempts).toHaveLength(6);
+    expect(record.attempts).toHaveLength(4);
+    expect(providers.qqmusic.getSyllableLyrics).not.toHaveBeenCalled();
+    expect(providers.netease.getSyllableLyrics).not.toHaveBeenCalled();
     expect(record.attempts.every(attempt => attempt.outcome === "cancelled")).toBe(true);
   });
 });

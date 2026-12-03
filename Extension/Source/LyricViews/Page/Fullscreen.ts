@@ -124,6 +124,7 @@ export default class PageView implements Giveable {
       toggleLoop: () => SetLoopMode(LoopMode === "Off" ? "Context" : LoopMode === "Context" ? "Song" : "Off"),
       toggleLike: () => SetIsLiked(!IsLiked),
       feedback: () => feedbackContainer.querySelector<HTMLButtonElement>("button")?.click(),
+      retryLyrics: RetrySongLyricsIfMissing,
       offset: GetLyricsOffset, adjustOffset: AdjustLyricsOffset, resetOffset: () => SetLyricsOffset(0),
       listFolder: (uri, filter) => library.List(uri, filter), playlistDetails: uri => library.Details(uri),
       addToPlaylist: (uri, track) => library.Add(uri, track), createLibraryItem: (type, name, parent) => library.Create(type, name, parent),
@@ -169,7 +170,6 @@ export default class PageView implements Giveable {
     }
     document.addEventListener("keydown", keydown, true)
     mountMaid.Give(() => document.removeEventListener("keydown", keydown, true))
-    RetrySongLyricsIfMissing()
     void this.LoadAnalysis()
     if (this.requestedNative && !document.fullscreenElement) {
       this.ownsFullscreen = true
@@ -196,6 +196,7 @@ export default class PageView implements Giveable {
       playing: IsPlaying, shuffle: IsShuffling, loop: LoopMode === "Off" ? "off" : LoopMode === "Song" ? "one" : "all",
       liked: IsLiked, volume: SpotifyPlayer.getVolume(), canSeek: !!Song && Song.Type !== "DJ",
       canLike: Song?.Type === "Streamed", canPlaylist: !!Song && Song.Type !== "DJ",
+      canRetryLyrics: Song?.Type === "Streamed",
       canFeedback: Song?.Type === "Streamed" && !!SongLyrics && !!SongProviderLyrics && HaveSongLyricsLoaded,
       fullscreen: !!document.fullscreenElement, audioStatus: this.analysis.status, beats: this.analysis.beats(),
       lyrics: this.cachedLyrics,

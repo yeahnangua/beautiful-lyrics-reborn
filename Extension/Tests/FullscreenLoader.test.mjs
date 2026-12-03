@@ -17,8 +17,8 @@ test('startup is inert, concurrent clicks share verified load, memory and persis
  assert.deepEqual(f.state(),{imports:0,opens:0});assert.equal(f.calls.length,0);
  const parent=new AbortController();const [a,b]=await Promise.all([load(parent.signal),load(parent.signal)]);
  assert.equal(a.source,'network');assert.equal(b.mountFolia,a.mountFolia);assert.equal(f.state().imports,1);
- await load(parent.signal);assert.equal(f.calls.length,2);
- const second=createFullscreenLoader(descriptor,f.runtime);assert.equal((await second(parent.signal)).source,'cache');assert.equal(f.calls.length,2);
+ await load(parent.signal);assert.equal(f.calls.length,1);
+ const second=createFullscreenLoader(descriptor,f.runtime);assert.equal((await second(parent.signal)).source,'cache');assert.equal(f.calls.length,1);
 });
 test('corrupt cache and mirror bytes are rejected; verified CDN fallback is cached',async()=>{
  const f=fixture(async url=>new Response(url.includes('jsdelivr')?bytes:'corrupt'),new Response('corrupt'));

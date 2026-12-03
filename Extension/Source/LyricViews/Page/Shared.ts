@@ -1,9 +1,11 @@
 // Web-Modules
 import { Maid } from "@Universal/Modules/Maid.ts"
+import { lyricsLanguage, lyricsText } from "@Universal/Modules/LyricsText.ts"
+import { Spotify } from "@Spices/Spicetify/Services/Session.ts"
 
 // Spices
 import {
-	SongChanged,
+	Song, SongChanged,
 	SongLyrics, SongLyricsLoaded, HaveSongLyricsLoaded, RetrySongLyricsIfMissing
 } from "@Spices/Spicetify/Services/Player/mod.ts"
 
@@ -21,10 +23,10 @@ export const CreateLyricsRenderer = (
 	maid: Maid,
 	noLyricsTemplate?: string,
 ) => {
-	RetrySongLyricsIfMissing()
 	const UpdateLyricsRenderer = () => {
 		// Wipe our previous renderer
 		maid.Clean("LyricsRenderer")
+		maid.Clean("RetryLyrics")
 		maid.Clean("DisplayMeasurement")
 
 		// If we don't have lyrics we need to display that
@@ -39,6 +41,14 @@ export const CreateLyricsRenderer = (
 				container.classList.add("NoLyrics")
 			} else {
 				container.appendChild(maid.Give(CreateElement<HTMLSpanElement>(noLyricsTemplate), "LyricsRenderer"))
+			}
+			if (Song?.Type === "Streamed") {
+				const retry = maid.Give(document.createElement("button"), "RetryLyrics")
+				retry.type = "button"
+				retry.className = "LyricRetryButton"
+				retry.textContent = lyricsText[lyricsLanguage(Spotify.Locale?.getLocale?.() ?? navigator.language)].retryLyrics
+				retry.onclick = RetrySongLyricsIfMissing
+				container.append(retry)
 			}
 		} else { // Otherwise, render our lyrics
 			if (noLyricsTemplate === undefined) {

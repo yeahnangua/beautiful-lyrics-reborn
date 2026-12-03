@@ -445,3 +445,29 @@
 	outline: 2px solid currentColor;
 	outline-offset: 2px;
 }
+
+.LyricRetryButton {
+	display: block;
+	margin: .75em auto;
+	padding: .4em .9em;
+	border: 1px solid currentColor;
+	border-radius: 8px;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.LyricsScrollContainer .simplebar-content-wrapper { scroll-behavior: auto !important; }
+	.Lyrics .VocalsGroup,
+	.Lyrics .Lyric,
+	.Lyrics .Letter,
+	.Lyrics .Interlude,
+	.Lyrics .InterludeDot {
+		transform: none !important;
+		scale: 1 !important;
+		animation: none !important;
+		transition: color .1s;
+	}
+}

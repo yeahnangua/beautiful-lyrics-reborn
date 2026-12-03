@@ -26,7 +26,7 @@ const descriptor = JSON.parse(await readFile(join(directory, 'latest.json'), 'ut
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const files = [descriptor, descriptor.fullscreen, ...Object.values(descriptor.fullscreen?.assets ?? {})].filter(Boolean);
 for (const item of files) {
-  if (!/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid release descriptor');
+  if (!/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid release descriptor');
   if (digest(await readFile(join(directory, item.file))) !== item.sha256) throw Error(`Invalid build ${item.file}`);
 }
 await mkdir(state, { recursive: true });
@@ -37,7 +37,7 @@ if (!live.ok) throw Error(`Cannot read current publication (${live.status})`);
 const previous = await live.json();
 if (!/^[a-f0-9]{64}$/.test(previous.sha256)) throw Error('Invalid previous publication');
 for (const item of [previous, previous.fullscreen, ...Object.values(previous.fullscreen?.assets ?? {})].filter(Boolean)) {
-  if (!/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
+  if (!/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
   const local = join(directory,item.file);
   if (!existsSync(local)) {
     const response=await fetch(new URL(item.file, releaseBase),{signal:AbortSignal.timeout(60000)});
@@ -81,10 +81,10 @@ await writeFile(join(worktree,'.gitattributes'),'Extension/Builds/Release/* -tex
 // while Git history retains every published immutable version.
 const stagedNames = new Set(await readdir(directory));
 for (const name of await readdir(target)) {
-  if (/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(name) && !stagedNames.has(name)) await unlink(join(target,name));
+  if (/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(name) && !stagedNames.has(name)) await unlink(join(target,name));
 }
 for (const name of await readdir(directory)) {
-  if (/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(name)) await cp(join(directory,name),join(target,name));
+  if (/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(name)) await cp(join(directory,name),join(target,name));
 }
 const commitRelease = message => {
   command('git', ['add', path, '.gitattributes'], worktree);

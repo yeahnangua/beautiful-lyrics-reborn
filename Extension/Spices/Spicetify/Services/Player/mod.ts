@@ -1,4 +1,4 @@
-import { Abortable, CreateAbortScope, Delay } from "@Universal/Modules/Async.ts"
+import { Abortable, CreateAbortScope } from "@Universal/Modules/Async.ts"
 import { PluginFetch as fetch } from "@Universal/Modules/Http.ts"
 // Spotify Types
 import type { TrackInformationResponse, TrackInformation, TrackReleaseDate } from "../../Types/API/InternalTrackInformation.ts"
@@ -26,6 +26,7 @@ import {
 } from "./LyricUtilities.ts"
 import { SimplifySearchText } from "./SearchText.ts"
 import { ShouldRefreshCachedLyrics } from "./LyricsPolicy.ts"
+import { LyricsFailureReason, LyricsLoadError, RequestLyrics, type LyricsLookup } from "./LyricsFetch.ts"
 import { BeginLyricsMeasurement, EmitMetric } from "../../../../Source/Modules/Metrics.ts"
 
 // Re-export some useful types
@@ -411,8 +412,10 @@ const BuildLyricsRequestURL = (songId: string, songDuration: number, track = Spo
 }
 // iTunes rate-limits Cloudflare's shared egress IPs, so the Apple Music id is resolved
 // client-side from the user's own IP and handed to the server via apple_id.
-const appleMusicMatches = new Map<string, {id:string;title:string}>()
-const ResolveAppleMusicId = (lyricsRequestURL: string, parent: AbortSignal): Promise<{ id: string; title: string } | undefined> => {
+type AppleMusicMatch = { id: string; title: string }
+const appleMusicMatches = new Map<string, AppleMusicMatch>()
+// null is a completed lookup with no match; undefined is an unavailable lookup.
+const ResolveAppleMusicId = (lyricsRequestURL: string, parent: AbortSignal): Promise<AppleMusicMatch | null | undefined> => {
 	const cachedMatch = appleMusicMatches.get(lyricsRequestURL)
 	if (cachedMatch) return Promise.resolve(cachedMatch)
 	const lyricsUrl = new URL(lyricsRequestURL)
@@ -420,12 +423,12 @@ const ResolveAppleMusicId = (lyricsRequestURL: string, parent: AbortSignal): Pro
 	const artistNames = lyricsUrl.searchParams.getAll("artist_name").filter(name => name.trim())
 	const duration = Number(lyricsUrl.searchParams.get("duration"))
 	if (!trackName?.trim() || artistNames.length === 0) {
-		return Promise.resolve(undefined)
+		return Promise.resolve(null)
 	}
 	const normalize = (text: string) => SimplifySearchText(text).normalize("NFKC").toLowerCase().replace(/[\p{P}\p{Z}\s]/gu, "")
 	const expectedTitle = normalize(FilterSongName(trackName))
 	const expectedArtists = artistNames.map(normalize).filter(Boolean)
-	if (!expectedTitle || !expectedArtists.length) return Promise.resolve(undefined)
+	if (!expectedTitle || !expectedArtists.length) return Promise.resolve(null)
 
 	const searchUrl = new URL("https://itunes.apple.com/search")
 	searchUrl.searchParams.set("term", SimplifySearchText(`${trackName} ${artistNames[0]}`.trim()))
@@ -439,7 +442,8 @@ const ResolveAppleMusicId = (lyricsRequestURL: string, parent: AbortSignal): Pro
 		.then(response => ((response.ok === false) ? undefined : response.json()))
 		.then(
 			(payload?: { results?: { trackId?: number; trackName?: string; artistName?: string; trackTimeMillis?: number }[] }) => {
-				const results = (Array.isArray(payload?.results) ? payload.results : [])
+				if (!Array.isArray(payload?.results)) return undefined
+				const results = payload.results
 				const matched = results.find(result => {
 					if (!result || !Number.isSafeInteger(result.trackId) || result.trackId! <= 0
 						|| typeof result.trackName !== "string" || typeof result.artistName !== "string") {
@@ -458,70 +462,89 @@ const ResolveAppleMusicId = (lyricsRequestURL: string, parent: AbortSignal): Pro
 					)
 				})
 				return ((matched?.trackId === undefined || matched.trackName === undefined)
-					? undefined : { id: String(matched.trackId), title: matched.trackName })
+					? null : { id: String(matched.trackId), title: matched.trackName })
 			}
 		)
 	 )).then(value => { if (value) { appleMusicMatches.set(lyricsRequestURL, value); while (appleMusicMatches.size > 128) appleMusicMatches.delete(appleMusicMatches.keys().next().value!) } return value }).catch(() => undefined).finally(() => scope.Destroy())
 }
 let lyricsController: AbortController | undefined
 PlayerMaid.Give(() => lyricsController?.abort())
-const lyricsPrefetches = new Map<string, {
-	Controller: AbortController;
-	Promise: Promise<ProviderLyrics | false | undefined>;
-}>()
+const lyricsPrefetches = new Map<string, { Controller: AbortController; Promise: Promise<LyricsLookup<ProviderLyrics>> }>()
+const recentMisses = new Map<string, { ExpiresAt: number; ConfirmedMiss: boolean }>()
+const negativeExpiration: ExpirationSettings = { Duration: 6 * 60, Unit: "Minutes" }
 PlayerMaid.Give(() => {
 	for (const prefetch of lyricsPrefetches.values()) prefetch.Controller.abort()
 	lyricsPrefetches.clear()
+	recentMisses.clear()
 })
+
+const GetRecentMiss = (songId: string): LyricsLookup<ProviderLyrics> | undefined => {
+	const miss = recentMisses.get(songId)
+	if (!miss) return undefined
+	if (Date.now() >= miss.ExpiresAt) {
+		recentMisses.delete(songId)
+		return undefined
+	}
+	return { Value: false, ConfirmedMiss: miss.ConfirmedMiss }
+}
+
 const FetchProviderLyrics = async (
- songId: string, lyricsRequestURL: string, parent: AbortSignal, remainingRetries = 1,
- onInitial?: (lyrics: ProviderLyrics) => Promise<void>
-): Promise<ProviderLyrics | false> => {
- let resolvedIsrc: string | undefined
- let resolvedApple: {id:string;title:string} | undefined
- const apple = ResolveAppleMusicId(lyricsRequestURL, parent).then(value => { resolvedApple = value; return value }, () => undefined)
- void ResolveTrackIsrc(songId, parent).then(value => { resolvedIsrc = value }, () => undefined)
- const send = async (url: URL): Promise<ProviderLyrics | false> => {
-  const scope = CreateAbortScope(35_000, parent)
-  try {
-   return await Abortable(scope.Signal, async () => {
-    const response = await FetchLyrics(url.toString(), {method:'GET',cache:'no-store',signal:scope.Signal,
-     headers:{'X-Spotify-App-Platform':SpotifyPlatform.PlatformData.app_platform,'X-Spotify-App-Version':SpotifyPlatform.version}})
-    if (!response.ok) throw new Error('Lyrics request failed (' + response.status + ')')
-    const text = await response.text()
-    return text ? JSON.parse(text) : false
-   })
-  } finally { scope.Destroy() }
- }
- const url = new URL(lyricsRequestURL)
- await Promise.resolve()
- if (resolvedIsrc) url.searchParams.set('isrc',resolvedIsrc)
- if (resolvedApple) { url.searchParams.set('apple_id',resolvedApple.id);url.searchParams.set('apple_title',resolvedApple.title) }
- // Both enrichments run concurrently; neither blocks the first lyrics request.
- let result = await send(url)
- parent.throwIfAborted()
- if (result && result.Type !== 'Syllable' && onInitial) await onInitial(result)
- if (!result || result.Type !== 'Syllable') {
-  const matched = await Abortable(parent, () => apple)
-  if (matched) {
-   const supplement = new URL(lyricsRequestURL)
-   supplement.searchParams.set('lookup','apple')
-   supplement.searchParams.set('apple_id',matched.id)
-   supplement.searchParams.set('apple_title',matched.title)
-   if (resolvedIsrc) supplement.searchParams.set('isrc',resolvedIsrc)
-   const candidate = await send(supplement).catch(() => false as const)
-   parent.throwIfAborted()
-   const quality = (lyrics: ProviderLyrics | false) => !lyrics ? 0 : lyrics.Type === 'Static' ? 1 : lyrics.Type === 'Line' ? 2 : 3
-   if (quality(candidate) > quality(result)) result = candidate
-  } else if (!result && remainingRetries > 0) {
-   await Delay(1000,parent)
-   if (resolvedIsrc) url.searchParams.set('isrc',resolvedIsrc)
-   result = await send(url)
-  }
- }
- parent.throwIfAborted()
- if (result) await ProviderLyricsStore.SetItem(songId,result,LyricsCacheExpiration(result)).catch(error=>console.warn('Could not cache lyrics',error))
- return result
+	songId: string, lyricsRequestURL: string, parent: AbortSignal, foreground: boolean,
+	onInitial?: (lyrics: ProviderLyrics) => Promise<void>, refresh = false
+): Promise<LyricsLookup<ProviderLyrics>> => {
+	let resolvedIsrc: string | undefined
+	let resolvedApple: AppleMusicMatch | null | undefined
+	const apple = ResolveAppleMusicId(lyricsRequestURL, parent).then(value => { resolvedApple = value; return value })
+	void ResolveTrackIsrc(songId, parent).then(value => { resolvedIsrc = value }, () => undefined)
+
+	const url = new URL(lyricsRequestURL)
+	const headers = { "X-Spotify-App-Platform": SpotifyPlatform.PlatformData.app_platform, "X-Spotify-App-Version": SpotifyPlatform.version }
+	await Promise.resolve()
+	if (resolvedIsrc) url.searchParams.set("isrc", resolvedIsrc)
+	if (resolvedApple) {
+		url.searchParams.set("apple_id", resolvedApple.id)
+		url.searchParams.set("apple_title", resolvedApple.title)
+	}
+	if (refresh) url.searchParams.set("refresh", "1")
+
+	let result = await RequestLyrics<ProviderLyrics>(FetchLyrics, url, headers, parent, foreground)
+	parent.throwIfAborted()
+	if (result.Value && result.Value.Type !== "Syllable" && onInitial) await onInitial(result.Value)
+	if (!result.Value || result.Value.Type !== "Syllable") {
+		const matched = await Abortable(parent, () => apple)
+		if (matched) {
+			const supplement = new URL(url)
+			supplement.searchParams.set("lookup", "apple")
+			supplement.searchParams.set("apple_id", matched.id)
+			supplement.searchParams.set("apple_title", matched.title)
+			if (resolvedIsrc) supplement.searchParams.set("isrc", resolvedIsrc)
+			const candidate = await RequestLyrics<ProviderLyrics>(FetchLyrics, supplement, headers, parent, false)
+				.catch((): LyricsLookup<ProviderLyrics> => ({ Value: false }))
+			parent.throwIfAborted()
+			const quality = (lyrics: ProviderLyrics | false) => !lyrics ? 0 : lyrics.Type === "Static" ? 1 : lyrics.Type === "Line" ? 2 : 3
+			if (quality(candidate.Value) > quality(result.Value)) result = candidate
+			else if (!result.Value && !candidate.ConfirmedMiss) result.ConfirmedMiss = false
+		} else if (!result.Value) {
+			if (resolvedIsrc && url.searchParams.get("isrc") !== resolvedIsrc) {
+				url.searchParams.set("isrc", resolvedIsrc)
+				result = await RequestLyrics<ProviderLyrics>(FetchLyrics, url, headers, parent, false)
+			}
+			if (matched === undefined) result.ConfirmedMiss = false
+		}
+	}
+	parent.throwIfAborted()
+	recentMisses.delete(songId)
+	if (!result.Value) {
+		if (recentMisses.size >= 32) recentMisses.delete(recentMisses.keys().next().value!)
+		recentMisses.set(songId, { ExpiresAt: Date.now() + 60_000, ConfirmedMiss: result.ConfirmedMiss === true })
+	}
+	if (result.Value || result.ConfirmedMiss) {
+		const expiration = result.Value ? LyricsCacheExpiration(result.Value) : negativeExpiration
+		await ProviderLyricsStore.SetItem(songId, result.Value, expiration).catch(error => console.warn("Could not cache lyrics", error))
+	} else if (refresh) {
+		await ProviderLyricsStore.DeleteItem(songId).catch(() => {})
+	}
+	return result
 }
 // Warm the lyrics cache for the upcoming queue so the next song loads from cache.
 const PrefetchUpcomingLyrics = () => {
@@ -542,14 +565,14 @@ const PrefetchUpcomingLyrics = () => {
 		}
 	}
 	for (const [id, requestURL] of upcoming) {
-		if (lyricsPrefetches.has(id)) continue
+		if (lyricsPrefetches.has(id) || GetRecentMiss(id)) continue
 		const controller = new AbortController()
 		const promise = ProviderLyricsStore.GetItem(id)
 			.catch(() => undefined)
 			.then(stored => {
 				controller.signal.throwIfAborted()
-				if (stored !== undefined) return
-				return FetchProviderLyrics(id, requestURL, controller.signal, 0)
+				if (stored !== undefined) return { Value: stored, ConfirmedMiss: stored === false }
+				return FetchProviderLyrics(id, requestURL, controller.signal, false)
 			})
 			.finally(() => {
 				if (lyricsPrefetches.get(id)?.Controller === controller) lyricsPrefetches.delete(id)
@@ -559,7 +582,7 @@ const PrefetchUpcomingLyrics = () => {
 		promise.catch(() => undefined)
 	}
 }
-const LoadSongLyrics = (skipCache = false) => {
+const LoadSongLyrics = (skipCache = false, refresh = false) => {
 	BeginLyricsMeasurement()
 	const measurementStarted = performance.now()
 	let measurementSource = "network"
@@ -576,27 +599,34 @@ const LoadSongLyrics = (skipCache = false) => {
 		SongLyricsLoadedSignal.Fire()
 		return
 	}
+	if (skipCache) {
+		lyricsPrefetches.get(songAtUpdate.Id)?.Controller.abort()
+		lyricsPrefetches.delete(songAtUpdate.Id)
+		recentMisses.delete(songAtUpdate.Id)
+	}
 	let fromCache = false
+	let confirmedMiss = false
 	let originalLyrics: ProviderLyrics | undefined
 	const lyricsRequestURL = BuildLyricsRequestURL(songAtUpdate.Id, songAtUpdate.Duration)
 		const showInitial = async (lyrics: ProviderLyrics) => {
-			const transformed = await TransformProviderLyrics(lyrics)
+			const transformed = await TransformProviderLyrics(lyrics).catch(() => { throw new LyricsLoadError("transform") })
 			if (controller.signal.aborted || Song !== songAtUpdate) return
 			originalLyrics = lyrics; SongProviderLyrics = lyrics; SongLyrics = transformed; HaveSongLyricsLoaded = true; SongLyricsFromCache = false
 			SongLyricsLoadedSignal.Fire()
 		}
-	const FetchSongLyrics = async (remainingRetries = 1): Promise<ProviderLyrics | false> => {
-		const prefetch = lyricsPrefetches.get(songAtUpdate.Id)
-		if (prefetch !== undefined) {
-			const lyrics = await Abortable(controller.signal, () => prefetch.Promise)
-				.catch(() => {
-					controller.signal.throwIfAborted()
-					return undefined
-				})
-			controller.signal.throwIfAborted()
-			if (lyrics) { measurementSource = "prefetch"; return lyrics }
+	const FetchSongLyrics = async (): Promise<ProviderLyrics | false> => {
+		const prefetch = skipCache ? undefined : lyricsPrefetches.get(songAtUpdate.Id)
+		let lookup = skipCache ? undefined : GetRecentMiss(songAtUpdate.Id)
+		if (!lookup && prefetch) {
+			lookup = await Abortable(controller.signal, () => prefetch.Promise).catch(() => {
+				controller.signal.throwIfAborted()
+				return undefined
+			})
 		}
-			return FetchProviderLyrics(songAtUpdate.Id, lyricsRequestURL, controller.signal, remainingRetries, showInitial)
+		if (lookup) measurementSource = "prefetch"
+		else lookup = await FetchProviderLyrics(songAtUpdate.Id, lyricsRequestURL, controller.signal, true, showInitial, refresh)
+		confirmedMiss = lookup.ConfirmedMiss === true
+		return lookup.Value
 	}
 
 	// Now go through the process of loading our lyrics
@@ -607,15 +637,11 @@ const LoadSongLyrics = (skipCache = false) => {
 		.then(
 			async providerLyrics => {
 				controller.signal.throwIfAborted()
-				if ((providerLyrics === undefined) || (providerLyrics === false)) {
-					return FetchSongLyrics(1)
-				} else {
-
-					controller.signal.throwIfAborted()
-					fromCache = true
-					measurementSource = "cache"
-					return providerLyrics
-				}
+				if (providerLyrics === undefined) return FetchSongLyrics()
+				fromCache = true
+				confirmedMiss = providerLyrics === false
+				measurementSource = "cache"
+				return providerLyrics
 			}
 		)
 		.then(
@@ -643,6 +669,7 @@ const LoadSongLyrics = (skipCache = false) => {
 					|| (storedTransformedLyrics.LyricsHash !== storedProviderLyrics.LyricsHash)) {
 					return (
 						TransformProviderLyrics(storedProviderLyrics)
+						.catch(() => { throw new LyricsLoadError("transform") })
 						.then(
 							transformedLyrics => {
 								// Save our information
@@ -669,7 +696,8 @@ const LoadSongLyrics = (skipCache = false) => {
 				// Update our lyrics
 					const changed = SongLyrics !== transformedLyrics || SongProviderLyrics !== originalLyrics || !HaveSongLyricsLoaded
 					SongLyrics = transformedLyrics, SongProviderLyrics = originalLyrics, SongLyricsFromCache = fromCache, HaveSongLyricsLoaded = true
-				EmitMetric("lyrics_load", { durationMs: Math.round(performance.now() - measurementStarted), source: measurementSource, outcome: transformedLyrics ? "success" : "none", lyricsType: transformedLyrics?.Type ?? "none" })
+				EmitMetric("lyrics_load", { durationMs: Math.round(performance.now() - measurementStarted), source: measurementSource, outcome: transformedLyrics ? "success" : "none", lyricsType: transformedLyrics?.Type ?? "none",
+					...(!transformedLyrics && !confirmedMiss ? { reason: "unconfirmed" } : {}) })
 					if (changed) SongLyricsLoadedSignal.Fire()
                     if (fromCache && originalLyrics) {
                         const capturedLyrics = originalLyrics
@@ -690,7 +718,7 @@ const LoadSongLyrics = (skipCache = false) => {
 
 				console.warn(`Failed to load Lyrics for Track (${songAtUpdate.Id})`)
 				console.error(error)
-				EmitMetric("lyrics_load", { durationMs: Math.round(performance.now() - measurementStarted), source: measurementSource, outcome: "failed", lyricsType: "none" })
+				EmitMetric("lyrics_load", { durationMs: Math.round(performance.now() - measurementStarted), source: measurementSource, outcome: "failed", lyricsType: "none", reason: LyricsFailureReason(error) })
 
 				SongLyrics = undefined, HaveSongLyricsLoaded = true
 				SongLyricsLoadedSignal.Fire()
@@ -700,9 +728,7 @@ const LoadSongLyrics = (skipCache = false) => {
 }
 
 export const RetrySongLyricsIfMissing = () => {
-	if (HaveSongLyricsLoaded && (SongLyrics === undefined) && (Song?.Type === "Streamed")) {
-		LoadSongLyrics()
-	}
+	if (HaveSongLyricsLoaded && SongLyrics === undefined && Song?.Type === "Streamed") LoadSongLyrics(true, true)
 }
 
 // Wait for Spotify to be ready

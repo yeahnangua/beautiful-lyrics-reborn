@@ -12,9 +12,25 @@ const strokes = auxiliary.get('nebbia-strokes.json');
 if (!strokes) throw Error('Missing Nebbia stroke data');
 const strokeHash = createHash('sha256').update(strokes).digest('hex');
 const strokeAsset = { file: `beautiful-lyrics-reborn-nebbia.${strokeHash.slice(0,16)}.json`, sha256: strokeHash };
+const cappellaDirectory = 'vendor/src/components/visualizer/cappella';
+const images = {};
+for (const folder of ['avatar', 'emo']) {
+  const files = (await readdir(join(cappellaDirectory, folder))).filter(file => file.endsWith('.webp')).sort();
+  if (!files.length) throw Error('Missing Cappella ' + folder + ' images');
+  for (const file of files) {
+    images[folder + '/' + file] = 'data:image/webp;base64,' + (await readFile(join(cappellaDirectory, folder, file))).toString('base64');
+  }
+}
+const cappella = JSON.stringify(images);
+const cappellaHash = createHash('sha256').update(cappella).digest('hex');
+const cappellaAsset = { file: 'beautiful-lyrics-reborn-cappella.' + cappellaHash.slice(0, 16) + '.json', sha256: cappellaHash };
+const inline = process.env.FOLIA_INLINE_ASSETS === '1';
 const bundledPackages = new Set();
 await build({ define: { __NEBBIA_ASSET__: JSON.stringify(strokeAsset),
-  __NEBBIA_INLINE__: process.env.FOLIA_INLINE_ASSETS === '1' ? JSON.stringify(strokes.toString('utf8')) : 'undefined' }, plugins: [{
+  __NEBBIA_INLINE__: inline ? JSON.stringify(strokes.toString('utf8')) : 'undefined',
+  __CAPPELLA_ASSET__: JSON.stringify(cappellaAsset),
+  __CAPPELLA_INLINE__: inline ? JSON.stringify(cappella) : 'undefined',
+}, plugins: [{
   name: 'folia-license-inventory',
   generateBundle() {
     for (const id of this.getModuleIds()) {
@@ -26,7 +42,8 @@ await build({ define: { __NEBBIA_ASSET__: JSON.stringify(strokeAsset),
   },
 }] });
 await writeFile('dist/' + strokeAsset.file, strokes);
-await writeFile('dist/auxiliary.json', JSON.stringify({ nebbia: strokeAsset }));
+await writeFile('dist/' + cappellaAsset.file, cappella);
+await writeFile('dist/auxiliary.json', JSON.stringify({ nebbia: strokeAsset, cappella: cappellaAsset }));
 await writeFile('dist/folia.d.mts', "export { mountFolia } from '../src/runtime';\n");
 let notices = 'Folia visualizers, chthollyphile and Folia contributors\nSource: https://github.com/chthollyphile/folia-major\nRevision: 3b91924f1e2da7b7f8f9cf1e0cd0b25d4a789e6d\n\n';
 notices += await readFile('vendor/LICENSE', 'utf8');

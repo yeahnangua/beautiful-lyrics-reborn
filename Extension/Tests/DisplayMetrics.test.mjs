@@ -8,7 +8,7 @@ function fixture(){
  const document={hidden:false,addEventListener:(key,fn)=>listeners.set(fn,key),removeEventListener:(_key,fn)=>listeners.delete(fn)};
  class Observer{constructor(fn){this.fn=fn;observers.push(this)}observe(){}disconnect(){this.closed=true}show(visible){if(!this.closed)this.fn([{isIntersecting:visible}])}}
  const client={emit:(kind,fields)=>events.push({kind,...fields}),destroy(){}};
- const mocks={createMetricsClient:()=>client,GlobalMaid:{Give(){}},document,IntersectionObserver:Observer,performance:{now:()=>time},requestAnimationFrame:fn=>{frames.set(++next,fn);return next},cancelAnimationFrame:id=>frames.delete(id)};
+ const mocks={createMetricsClient:()=>client,GetBuildId:()=>undefined,GlobalMaid:{Give(){}},document,IntersectionObserver:Observer,performance:{now:()=>time},requestAnimationFrame:fn=>{frames.set(++next,fn);return next},cancelAnimationFrame:id=>frames.delete(id)};
  const api=new Function(...Object.keys(mocks),source+'\nreturn {BeginLyricsMeasurement,MeasureLyricsDisplay,CancelLyricsDisplay};')(...Object.values(mocks));
  const element={isConnected:true,getClientRects:()=>[{}]};
  return {...api,events,observers,element,document,advance:value=>time=value,paint(){for(let i=0;i<2;i++){const pending=[...frames.values()];frames.clear();pending.forEach(fn=>fn())}},visibility(hidden){document.hidden=hidden;for(const [fn,key] of listeners)if(key==='visibilitychange')fn()}};

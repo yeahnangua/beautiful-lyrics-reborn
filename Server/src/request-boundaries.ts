@@ -1,7 +1,7 @@
 /** Public metadata is untrusted, including when the lyrics session is valid. */
 export function validateLyricsInput(request: Request, url: URL): void {
   const limits: Record<string, number> = { track_name: 500, album_name: 500, artist_name: 300,
-    apple_title: 500, apple_id: 24, isrc: 12, duration: 24, lookup: 16 };
+    apple_title: 500, apple_id: 24, isrc: 12, duration: 24, lookup: 16, refresh: 1 };
   let bytes = 0;
   const counts = new Map<string, number>();
   for (const [key, value] of url.searchParams) {
@@ -25,6 +25,7 @@ export function validateLyricsInput(request: Request, url: URL): void {
   const duration = url.searchParams.get("duration");
   if (duration && (!Number.isFinite(Number(duration)) || Number(duration) <= 0 || Number(duration) > 86400)) throw Error("Invalid duration");
   if (url.searchParams.has("lookup") && url.searchParams.get("lookup") !== "apple") throw Error("Invalid lookup");
+  if (url.searchParams.has("refresh") && url.searchParams.get("refresh") !== "1") throw Error("Invalid refresh");
 }
 
 /** One /64 allowance for IPv6 privacy addresses; mapped IPv4 shares the IPv4 key. */

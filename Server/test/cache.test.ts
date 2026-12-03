@@ -319,6 +319,41 @@ describe("Workers Cache content and request boundary", () => {
     expect(queryLogs()).toHaveLength(1);
   });
 
+  it("short-caches confirmed misses and lets a deliberate refresh recover a newly available lyric", async () => {
+    const found = successfulService();
+    const service = { getLyrics: vi.fn<LyricsService["getLyrics"]>(async (_id, _token, _metadata, _client, context) => {
+      context!.diagnostics!.attempts.push({
+        provider: "lrc.red", stage: "syllable", startedAt: new Date().toISOString(), durationMs: 1,
+        outcome: "none", retries: 0, upstream: [{ endpoint: "lrc.red/search", durationMs: 1, status: 200, outcome: "none", result: "no_results" }]
+      });
+      return undefined;
+    }) };
+    const fixture = cacheFixture(service);
+    const first = await fixture.call();
+    const second = await fixture.call();
+    expect(first.headers.get("X-Lyrics-Result")).toBe("none");
+    expect(second.headers.get("X-Lyrics-Cache")).toBe("hit");
+    expect(second.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(service.getLyrics).toHaveBeenCalledTimes(1);
+
+    service.getLyrics.mockImplementation(found.getLyrics);
+    const refreshed = await fixture.call(request({ refresh: "1" }));
+    expect(refreshed.headers.get("X-Lyrics-Cache")).toBe("bypass");
+    expect((await refreshed.json() as BeautifulLyrics).Type).toBe("Syllable");
+    expect(fixture.purgeEntry).toHaveBeenCalledTimes(1);
+    expect((await fixture.call()).headers.get("X-Lyrics-Cache")).toBe("miss");
+  });
+
+  it("rejects a rate-limited public policy request before reading D1", async () => {
+    const limit = vi.fn(async () => ({ success: false }));
+    const fixture = cacheFixture(successfulService(), { LYRICS_POLICY_LIMITER: { limit } });
+    const response = await fixture.call(new Request("https://lyrics.test/lyrics-policy/track"));
+    expect(limit).toHaveBeenCalledTimes(1);
+    expect(response.status).toBe(429);
+    expect(response.headers.get("Retry-After")).toBe("60");
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+  });
+
   it.each(["none", "failed"] as const)("does not cache or retry a normal %s origin result", async outcome => {
     const service = { getLyrics: vi.fn(async () => { if (outcome === "failed") throw Error("UPSTREAM_SECRET"); return undefined; }) };
     const fixture = cacheFixture(service);

@@ -26,6 +26,8 @@ The 0.8.0 adapter retains all seventeen selected renderer implementations and th
 
 Spotify beat timestamps drive beat-list effects through the host clock. Drum hits and isolated vocal envelopes explicitly remain unavailable; broadband proxies are not labeled as separated audio. Hiding the document unmounts the visual surface and releases its GPU loops, and showing it remounts at the current playback position.
 
+Cappella avatars and emoji are stored as WebP. The online runtime loads their hashed image pack on entry to Cappella, retains it in browser storage and verifies its SHA-256. It can render lyrics while the pictures load. Offline builds embed the pack.
+
 Nebbia stroke medians are generated from the upstream-pinned AnimCJK sources with SHA-256 verification. Online builds download a separately hashed JSON asset only when Nebbia needs it; offline builds embed it. A release build fails if generation fails. The APL data notices are embedded in the runtime alongside the program's notices. `nebbia-strokes-build.mjs` retains the upstream generator and its fixed source hashes.
 
 `audit-vendor.mjs` inventories static imports, dynamic imports and Vite glob entries. `--prune` removes unreachable copied TypeScript only inside the vendor tree. Run `node generate-tuning-schema.mjs` after upstream tuning types change, review the generated schema, then run vendor-wide typechecking and the browser suite.

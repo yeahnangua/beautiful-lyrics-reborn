@@ -17,12 +17,14 @@ The public Worker used by this build is:
 https://lyrics.txw.qzz.io
 ```
 
+![Fullscreen Folia in Classic mode](Marketing/Marketplace/Thumbnail.webp)
+
 ## Features
 
 - Karaoke, line-synced, and static lyric rendering.
 - Fullscreen and page lyric views.
 - Dynamic cover-art based backgrounds.
-- Folia fullscreen with 13 switchable lyric visualizers, five backgrounds, a floating playback capsule, and saved font/display preferences. Subtitles are hidden by default.
+- Folia fullscreen with 17 switchable lyric visualizers, five backgrounds, a floating playback capsule, and saved font/display preferences. Subtitles are hidden by default.
 - Online releases load the complete fullscreen runtime only when fullscreen/cinema is opened, with verified persistent caching. Offline bundles remain self-contained.
 - The statistics page includes provider performance, weighted latency percentiles, cache reuse and fullscreen usage. Aggregate plugin metrics are always enabled; no song, lyric, account, token or persistent user identifier is sent. See [loading and statistics details](docs/fullscreen-loading-and-statistics.md).
 - Reborn lyrics provider flow:
@@ -182,6 +184,10 @@ loaded release and the loader's embedded release. It prompts for a Spotify reloa
 instead of executing two releases in the same session. Existing installs need to
 refresh the loader once to enable the domestic route. This is a network fallback, not a
 guarantee of offline operation. Local development installs remain offline bundles.
+
+The fullscreen runtime loads on first entry. The primary route gets a 1.5-second
+head start, and a failed or slow download starts the alternate route. Cappella
+images and Nebbia stroke data load separately when their modes need them.
 
 Publishing also requires deploying the Worker and its release assets together.
 See [the publishing guide](docs/spicetify-marketplace-publishing.md) for CI secrets,

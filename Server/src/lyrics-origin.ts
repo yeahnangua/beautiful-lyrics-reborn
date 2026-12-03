@@ -1,5 +1,5 @@
 import { Abortable, CreateAbortScope } from "../../Universal/Modules/Async";
-import { cacheTtlMs, isCacheableLyrics, lyricsCacheVersion, originBudgetMs, readOriginRequest, stripRequestFields, type OriginEnvelope } from "./cache";
+import { cacheTtlMs, emptyLyricsTtlMs, isCacheableLyrics, lyricsCacheVersion, originBudgetMs, readOriginRequest, stripRequestFields, type OriginEnvelope } from "./cache";
 import { hashLyrics, logLyricsQuery } from "./diagnostics";
 import { recordProviderMetrics, type MetricsEnv } from "./metrics";
 import { setSpicyLyricsApiKey } from "./providers/spicylyrics";
@@ -13,6 +13,15 @@ export function keepAlive(ctx: Pick<ExecutionContext, "waitUntil"> | undefined, 
   // Consumers may stop waiting, but one disconnected caller must not cancel a
   // bounded fill shared by the other requests waiting in Workers Cache.
   if (ctx?.waitUntil) ctx.waitUntil(pending.catch(() => {}));
+}
+
+function confirmedAbsence(record: RequestDiagnostics): boolean {
+  // Require an explicit catalog miss, independent of Spotify account/market restrictions.
+  return record.attempts.some(attempt => attempt.provider !== "spotify" && attempt.stage !== "metadata"
+      && attempt.outcome === "none" && attempt.upstream.some(event => event.outcome === "none"))
+    && record.attempts.every(attempt => attempt.outcome !== "failed" && attempt.outcome !== "timeout"
+      && attempt.outcome !== "cancelled" && attempt.outcome !== "pending"
+      && (!attempt.reason || attempt.reason === "not_configured" || attempt.reason === "apple_music_id_unavailable"));
 }
 
 export function createLyricsOrigin(service: LyricsService) {
@@ -57,14 +66,17 @@ export function createLyricsOrigin(service: LyricsService) {
       recordProviderMetrics(env, record);
     }
     const generatedAt = Date.now();
+    const ttl = lyrics ? cacheTtlMs(lyrics.Type, lyrics.Source?.Provider)
+      : !failed && confirmedAbsence(record) ? emptyLyricsTtlMs : undefined;
     const envelope: OriginEnvelope = {
       schema: lyricsCacheVersion, trackId: input.trackId, metadataHash: input.metadataHash, policyHash: input.policyHash,
       outcome: failed ? "failed" : lyrics ? "success" : "none", originRunId: record.id, generatedAt,
-      ...(lyrics ? { lyrics, lyricsHash: record.lyricsHash!, expiresAt: generatedAt + cacheTtlMs(lyrics.Type, lyrics.Source?.Provider) } : {})
+      ...(lyrics ? { lyrics, lyricsHash: record.lyricsHash! } : {}),
+      ...(ttl === undefined ? {} : { expiresAt: generatedAt + ttl })
     };
     return Response.json(envelope, {
       status: failed ? 502 : 200,
-      headers: { "Cache-Control": lyrics ? "public, max-age=" + cacheTtlMs(lyrics.Type, lyrics.Source?.Provider) / 1000 + ", must-revalidate" : "no-store" }
+      headers: { "Cache-Control": ttl === undefined ? "no-store" : "public, max-age=" + ttl / 1000 + ", must-revalidate" }
     });
   };
 }

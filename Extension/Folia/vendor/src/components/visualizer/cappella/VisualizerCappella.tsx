@@ -7,7 +7,7 @@ import { shouldPreheatLine, useVisualizerRuntime } from '../runtime';
 import { type VisualizerSharedProps } from '../definition';
 import VisualizerShell from '../VisualizerShell';
 import VisualizerSubtitleOverlay from '../VisualizerSubtitleOverlay';
-import { builtinEmoImages } from './emoImages';
+import { loadCappellaImages, type CappellaImages } from './cappellaAssets';
 import type { PreparedBubbleMetrics } from './cappellaTypes';
 import { CAPPELLA_PREHEAT_WINDOW } from './cappellaConstants';
 import { getCappellaIntensityConfig } from './cappellaIntensity';
@@ -71,11 +71,17 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
                 : DEFAULT_CAPPELLA_TUNING.avatarSource
         ),
     }), [cappellaCustomEmojiImages.length, cappellaCustomAvatarImages.length, cappellaTuning.avatarSource, cappellaTuning.emojiPackSource, cappellaTuning.showEmoMessages]);
+    const [images, setImages] = useState<CappellaImages>({ avatars: [], emojis: [] });
+    useEffect(() => {
+        let active = true;
+        void loadCappellaImages().then(value => { if (active) setImages(value); }).catch(() => {});
+        return () => { active = false; };
+    }, []);
     const activeEmoImages = useMemo(
         () => resolvedCappellaTuning.emojiPackSource === 'custom' && cappellaCustomEmojiImages.length > 0
             ? cappellaCustomEmojiImages
-            : builtinEmoImages,
-        [cappellaCustomEmojiImages, resolvedCappellaTuning.emojiPackSource]
+            : images.emojis,
+        [cappellaCustomEmojiImages, images.emojis, resolvedCappellaTuning.emojiPackSource]
     );
     const customAvatarImages = useMemo(
         () => resolvedCappellaTuning.avatarSource === 'custom' ? cappellaCustomAvatarImages : [],
@@ -187,6 +193,7 @@ const VisualizerCappella: React.FC<VisualizerCappellaProps> = (props) => {
                                     maxTextWidth={maxTextWidth}
                                     metricsCache={bubbleMetricsCacheRef}
                                     intensityConfig={intensityConfig}
+                                    builtinAvatarImages={images.avatars}
                                     customAvatarImages={customAvatarImages}
                                 />
                             ))}

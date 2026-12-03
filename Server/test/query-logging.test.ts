@@ -114,7 +114,7 @@ describe("Worker lyrics query logs", () => {
     const trace: ProviderAttempt = { provider: "netease", stage: "line", startedAt: "test", durationMs: 0, outcome: "pending", retries: 0, upstream: [] };
     const fetchMock = vi.fn(async () => Response.json({ code: 200, result }));
     expect(await createNeteaseProvider(fetchMock).getLineLyrics(track, { trace })).toBeUndefined();
-    expect(trace.upstream[0]).toMatchObject({ status: 200, codes: { code: 200 }, outcome: "success", result: expected });
+    expect(trace.upstream[0]).toMatchObject({ status: 200, codes: { code: 200 }, outcome: expected === "no_results" ? "none" : "success", result: expected });
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
@@ -149,7 +149,7 @@ describe("Worker lyrics query logs", () => {
       ] }),
       expect.objectContaining({ provider: "kugou", outcome: "none", found: false, requests: [expect.objectContaining({ result: "no_results", resultCount: 0 })] }),
       expect.objectContaining({ provider: "netease", stage: "line", outcome: "none", requests: [expect.anything(), expect.objectContaining({ result: "no_line_lyrics" })] }),
-      expect.objectContaining({ provider: "spotify", outcome: "failed", requests: [expect.objectContaining({ status: 404, result: "http_error" })] }),
+      expect.objectContaining({ provider: "spotify", outcome: "none", requests: [expect.objectContaining({ status: 404, result: "no_lyrics" })] }),
       expect.objectContaining({ provider: "lrclib", outcome: "none", found: false, requests: [expect.objectContaining({ result: "no_results" })] })
     ]));
     for (const attempt of record.queries) expect(attempt.outcome).not.toBe("pending");

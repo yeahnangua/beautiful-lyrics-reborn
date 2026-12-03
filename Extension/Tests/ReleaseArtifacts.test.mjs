@@ -13,6 +13,16 @@ test("published pointer, payload digest, fallback and stable Marketplace identit
     const runtime = await readFile(new URL(descriptor.fullscreen.file, directory));
     assert.equal(createHash('sha256').update(runtime).digest('hex'),descriptor.fullscreen.sha256);
     assert.ok([1,2].includes(descriptor.fullscreen.api));
+    for (const asset of Object.values(descriptor.fullscreen.assets ?? {})) {
+      const bytes = await readFile(new URL(asset.file, directory));
+      assert.equal(createHash('sha256').update(bytes).digest('hex'), asset.sha256);
+    }
+    if (descriptor.fullscreen.assets?.cappella) {
+      const pack = JSON.parse(await readFile(new URL(descriptor.fullscreen.assets.cappella.file, directory), 'utf8'));
+      assert.ok(Object.keys(pack).length > 0);
+      assert.ok(Object.values(pack).every(value => value.startsWith('data:image/webp;base64,')));
+      assert.ok(Object.values(pack).every(value => !runtime.includes(value)));
+    }
     const main = payload.toString('utf8');
     assert.doesNotMatch(main,/Folia visualizers|react\.production|pixi\.js|data:image\/png/);
     assert.ok(main.includes(descriptor.fullscreen.sha256));

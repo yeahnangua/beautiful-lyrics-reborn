@@ -1,7 +1,7 @@
 import { RequestScheduler } from "./providers/request-scheduler";
 import { matchedTitle } from "./providers/matched-title";
 import { abortable, requestScope } from "./providers/request";
-import { FirstQualified } from "../../Universal/Modules/Async";
+import { Delay, FirstQualified } from "../../Universal/Modules/Async";
 import { candidateSource, isSourceBlocked, providerName } from "./source-policy";
 import type { BeautifulLyrics, ProviderClients, RequestContext, SpotifyClientContext, TrackMetadata, ProviderAttempt, LyricsSource } from "./types";
 
@@ -21,7 +21,6 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       context = { ...context, scheduler: context.scheduler ?? new RequestScheduler() };
       const available = new Map<string, BeautifulLyrics>();
       let metadata = suppliedTrackMetadata;
-      let stage: ProviderAttempt["stage"] = "syllable";
       const blocks = context.sourceBlocks ?? [];
       const finish = (result: Candidate | undefined) => {
         if (!result || context.signal?.aborted) return undefined;
@@ -38,7 +37,7 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
         return lyrics;
       };
       const run = async (name: string, request: (scope: RequestContext) => Promise<BeautifulLyrics | undefined>,
-        scope: RequestContext): Promise<Candidate> => {
+        scope: RequestContext, stage: ProviderAttempt["stage"] = "syllable"): Promise<Candidate> => {
         const started = Date.now();
         const attempt: ProviderAttempt = { provider: name, stage, startedAt: new Date(started).toISOString(),
           durationMs: 0, outcome: "pending", retries: 0, upstream: [] };
@@ -66,7 +65,7 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
             attempt.blockAction = "filtered";
             throw new Error("Source blocked");
           }
-          available.set(name, lyrics);
+          if (stage !== "line" || lyrics.Type === "Static") available.set(name, lyrics);
           return [name, lyrics];
         } catch (error) {
           if (scope.signal?.aborted) {
@@ -82,6 +81,12 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       const first = (candidates: Promise<Candidate>[], accept: (lyrics: BeautifulLyrics) => boolean) =>
         FirstQualified(candidates, candidate => accept(candidate[1]));
 
+      const deferLowYield = (candidates: Promise<Candidate>[], signal: AbortSignal, accept: (lyrics: BeautifulLyrics) => boolean) =>
+        Promise.race([first(candidates.slice(), accept), Delay(450, signal)]).then(winner => {
+          signal.throwIfAborted();
+          if (winner) throw new Error("Timed lyrics already available");
+        });
+
       if (metadata?.lookup === "apple") {
         const scope = requestScope(10_000, context);
         try { return finish(await run("applemusic", request => providers.applemusic.getLyrics(metadata!, request), scope)); }
@@ -92,6 +97,27 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       // Metadata and every syllable source share the same 15-second budget.
       const syllable = requestScope(15_000, context);
       const syllableCandidates: Promise<Candidate>[] = [];
+      let winner: Candidate | undefined;
+      let lineProbe: { scope: ReturnType<typeof requestScope>; spotify: Promise<Candidate>; lrclib?: Promise<Candidate> } | undefined;
+      const spotifyLine = (scope: RequestContext) => run("spotify",
+        request => providers.spotify.getLyrics(trackId, accessToken, clientContext, request), scope, "line");
+      const lrclibLine = (track: TrackMetadata, scope: RequestContext) => run("lrclib",
+        request => providers.lrclib.getLyrics(track, request), scope, "line");
+      const timer = setTimeout(() => {
+        if (syllable.signal.aborted) return;
+        const scope = requestScope(10_000, context);
+        const spotify = spotifyLine(scope);
+        const lrclib = metadata ? lrclibLine(metadata, scope) : undefined;
+        lineProbe = { scope, spotify, ...(lrclib ? { lrclib } : {}) };
+        void spotify.catch(() => {});
+        void lrclib?.catch(() => {});
+      }, 1_250);
+      const stopLineProbe = () => {
+        if (!lineProbe) return;
+        lineProbe.scope.cancel();
+        lineProbe.scope.dispose();
+        return Promise.allSettled([lineProbe.spotify, lineProbe.lrclib]);
+      };
       try {
         const metadataStarted = Date.now();
         const metadataAttempt: ProviderAttempt = { provider: "spotify", stage: "metadata", startedAt: new Date(metadataStarted).toISOString(), durationMs: 0, outcome: "pending", retries: 0, upstream: [] };
@@ -122,9 +148,7 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
         const candidates = syllableCandidates;
         candidates.push(
           run("spicylyrics", scope => providers.spicylyrics.getLyrics({ id: trackId, name: "", artists: [] }, scope), syllable),
-          run("qq music", withMetadata((t, scope) => providers.qqmusic.getSyllableLyrics(t, scope)), syllable),
           run("kugou direct", withMetadata((t, scope) => providers.kugou.getSyllableLyrics(t, scope)), syllable),
-          run("netease direct", withMetadata((t, scope) => providers.netease.getSyllableLyrics(t, scope)), syllable),
           run("applemusic", withMetadata((t, scope) => providers.applemusic.getLyrics(t, scope)), syllable),
           run("lrc.red", withMetadata((t, scope) => providers.lrcred.getLyrics(t, scope)), syllable)
         );
@@ -143,7 +167,12 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
             return unison.getLyrics(track ?? { id: trackId, name: "", artists: [] }, scope);
           }, syllable));
         }
-        let winner = await first(candidates, lyrics => lyrics.Type === "Syllable");
+        const deferred = deferLowYield(candidates, syllable.signal, lyrics => lyrics.Type === "Syllable");
+        candidates.push(
+          deferred.then(() => run("qq music", withMetadata((t, scope) => providers.qqmusic.getSyllableLyrics(t, scope)), syllable)),
+          deferred.then(() => run("netease direct", withMetadata((t, scope) => providers.netease.getSyllableLyrics(t, scope)), syllable))
+        );
+        winner = await first(candidates, lyrics => lyrics.Type === "Syllable");
         // Prefer a studio alternative only when the requested recording is known
         // to be non-live. An ID-matched live recording must keep its own timings.
         if (winner && metadata?.name.trim() && !isLiveTitle(metadata.name)
@@ -160,41 +189,44 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
             winner = alternative ?? winner;
           } finally { alternativeScope.dispose(); }
         }
-        if (winner) return finish(winner);
       } finally {
+        clearTimeout(timer);
         syllable.cancel(); syllable.dispose();
         await Promise.allSettled(syllableCandidates);
+        if (winner || context.signal?.aborted) await stopLineProbe();
       }
+      if (winner) return finish(winner);
       if (context.signal?.aborted) return undefined;
 
       // Static responses are saved, never allowed to win against a pending line search.
-      stage = "line";
       const line = requestScope(10_000, context);
       const lineCandidates: Promise<Candidate>[] = [];
       try {
         const candidates = lineCandidates;
         candidates.push(...[...available].filter(([, lyrics]) => lyrics.Type !== "Static")
           .map(result => Promise.resolve(result)));
-        candidates.push(
-          run("spotify", scope => providers.spotify.getLyrics(trackId, accessToken, clientContext, scope), line)
-        );
+        candidates.push(lineProbe?.spotify ?? spotifyLine(line));
         if (metadata) {
           const knownTrack = metadata;
           candidates.push(
-            run("qq music", scope => providers.qqmusic.getLineLyrics(knownTrack, scope), line),
-            run("kugou direct", scope => providers.kugou.getLineLyrics(knownTrack, scope), line),
-            run("netease direct", scope => providers.netease.getLineLyrics(knownTrack, scope), line),
-            run("lrclib", scope => providers.lrclib.getLyrics(knownTrack, scope), line)
+            run("kugou direct", scope => providers.kugou.getLineLyrics(knownTrack, scope), line, "line"),
+            lineProbe?.lrclib ?? lrclibLine(knownTrack, line)
           );
           if (providers.betterlyrics) {
             const betterlyrics = providers.betterlyrics;
-            candidates.push(run("betterlyrics-kugou", scope => betterlyrics.getKugouLyrics(knownTrack, scope), line));
+            candidates.push(run("betterlyrics-kugou", scope => betterlyrics.getKugouLyrics(knownTrack, scope), line, "line"));
           }
+          const deferred = deferLowYield(candidates, line.signal, lyrics => lyrics.Type !== "Static");
+          candidates.push(
+            deferred.then(() => run("qq music", scope => providers.qqmusic.getLineLyrics(knownTrack, scope), line, "line")),
+            deferred.then(() => run("netease direct", scope => providers.netease.getLineLyrics(knownTrack, scope), line, "line"))
+          );
         }
         const winner = await first(candidates, lyrics => lyrics.Type !== "Static");
         if (winner) return finish(winner);
       } finally {
         line.cancel(); line.dispose();
+        await stopLineProbe();
         await Promise.allSettled(lineCandidates);
       }
       if (context.signal?.aborted) return undefined;

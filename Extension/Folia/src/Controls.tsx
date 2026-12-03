@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { motion, type MotionValue } from 'framer-motion';
+import { useReducedMotion, motion, type MotionValue } from 'framer-motion';
 import { useTranslation } from 'react-i18next';
 import { Play, Pause, SkipBack, SkipForward, Shuffle, Repeat, Repeat1, Heart, ListPlus, Settings2, Flag, Volume2, Maximize, Minimize, X } from 'lucide-react';
 import { attributionParts } from '../../../Universal/Modules/LyricsAttribution.ts';
@@ -10,7 +10,9 @@ import type { PlayerSnapshot, FoliaActions } from './contracts';
 export function Controls({ player, time, actions, panel }: { player: PlayerSnapshot; time: MotionValue<number>; actions: FoliaActions; panel(name: 'settings' | 'playlist'): void }) {
   const { t } = useTranslation();
   const [hovered, setHovered] = useState(false);
-  const expanded = hovered || !player.playing;
+  const [focused, setFocused] = useState(false);
+  const reduceMotion = useReducedMotion();
+  const expanded = hovered || focused || !player.playing;
   const button = (label: string, icon: React.ReactNode, action: () => void, active = false, disabled = false) =>
     <button type="button" title={label} aria-label={label} aria-pressed={active} disabled={disabled} onClick={action} className={active ? 'active' : ''}>{icon}</button>;
   return <>
@@ -20,8 +22,8 @@ export function Controls({ player, time, actions, panel }: { player: PlayerSnaps
       {button(t('close'), <X size={20} />, actions.close)}
     </div>
     <motion.div className="folia-controls" initial={false} animate={{ width: expanded ? 'min(780px, calc(100vw - 40px))' : 'min(580px, calc(100vw - 40px))' }}
-      transition={{ type: 'spring', stiffness: 280, damping: 24 }} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setHovered(true)}
-      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setHovered(false); }} data-expanded={expanded}>
+      transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 280, damping: 24 }} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setFocused(true)}
+      onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }} data-expanded={expanded}>
       <div className="folia-track">
         <img src={player.coverUrl} alt="" /><div><strong>{player.title}</strong><span>{player.artist}</span></div>
         {button(t(player.playing ? 'pause' : 'play'), player.playing ? <Pause size={20} /> : <Play size={20} />, actions.togglePlay)}
@@ -30,7 +32,6 @@ export function Controls({ player, time, actions, panel }: { player: PlayerSnaps
         <div className="folia-transport">
           {button(t('shuffle'), <Shuffle size={18} />, actions.toggleShuffle, player.shuffle)}
           {button(t('prev'), <SkipBack size={20} />, actions.prev)}
-          {button(t(player.playing ? 'pause' : 'play'), player.playing ? <Pause size={24} /> : <Play size={24} />, actions.togglePlay)}
           {button(t('next'), <SkipForward size={20} />, actions.next)}
           {button(t('loop') + ` (${player.loop})`, player.loop === 'one' ? <Repeat1 size={18} /> : <Repeat size={18} />, actions.toggleLoop, player.loop !== 'off')}
           {button(t(player.liked ? 'unlike' : 'like'), <Heart size={18} fill={player.liked ? 'currentColor' : 'none'} />, actions.toggleLike, player.liked, !player.canLike)}

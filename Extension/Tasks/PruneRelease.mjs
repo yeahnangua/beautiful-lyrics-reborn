@@ -23,7 +23,7 @@ const remember = text => {
     if (!existsSync(join(directory, runtime.file))) throw Error(`Missing fullscreen runtime: ${runtime.file}`);
     runtimeFiles.set(file, runtime.file);
     auxiliaryFiles.set(file, Object.values(runtime.assets ?? {}).map(asset => {
-      if (!/^beautiful-lyrics-reborn-nebbia\.[a-f0-9]{16}\.json$/.test(asset.file) || !/^[a-f0-9]{64}$/.test(asset.sha256)
+      if (!/^beautiful-lyrics-reborn-(?:nebbia|cappella)\.[a-f0-9]{16}\.json$/.test(asset.file) || !/^[a-f0-9]{64}$/.test(asset.sha256)
         || !existsSync(join(directory,asset.file))) throw Error('Missing or invalid auxiliary resource');
       return asset.file;
     }));
@@ -53,7 +53,7 @@ const keepAuxiliary = new Set([...keep].flatMap(file => auxiliaryFiles.get(file)
 
 for (const file of readdirSync(directory)) {
   if ((releaseFilePattern.test(file) && !keep.has(file)) || (/^beautiful-lyrics-reborn-fullscreen\.[a-f0-9]{16}\.mjs$/.test(file) && !keepRuntimes.has(file))
-    || (/^beautiful-lyrics-reborn-nebbia\.[a-f0-9]{16}\.json$/.test(file) && !keepAuxiliary.has(file))) {
+    || (/^beautiful-lyrics-reborn-(?:nebbia|cappella)\.[a-f0-9]{16}\.json$/.test(file) && !keepAuxiliary.has(file))) {
     // Freeze the legacy main-branch payloads for already-installed loaders.
     try { execFileSync('git',['ls-files','--error-unmatch',`Extension/Builds/Release/${file}`],{cwd:root,stdio:'ignore'}); continue; } catch {}
     unlinkSync(join(directory, file));

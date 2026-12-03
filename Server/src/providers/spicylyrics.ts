@@ -187,7 +187,7 @@ function createSpicyLyricsProviderImplementation(fetchImpl: typeof fetch): Spicy
       });
       recordUpstreamResult(context, { operation: "lyrics" });
       if (!response.ok) {
-        recordUpstreamResult(context, { result: "http_error" });
+        recordUpstreamResult(context, { result: response.status === 404 ? "no_lyrics" : "http_error" });
         return undefined;
       }
       let envelope: SpicyEnvelope;

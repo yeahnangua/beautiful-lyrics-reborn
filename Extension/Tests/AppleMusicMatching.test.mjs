@@ -43,8 +43,13 @@ test('collaborations can match any supplied artist but missing metadata is rejec
   const app = fixture([null, candidate({trackId:-1}), candidate({artistName:undefined}), candidate({trackTimeMillis:undefined}),
     candidate({trackTimeMillis:190000}), candidate({artistName:'Expected Singer & Guest'})]);
   assert.equal((await app.resolve(url('Home', ['Other', 'Guest']))).id, '222');
-  assert.equal(await app.resolve(url('Home', [])), undefined);
+  assert.equal(await app.resolve(url('Home', [])), null);
   assert.equal(app.requests.length, 1);
+});
+
+test('completed search without a match is distinct from an unavailable response', async () => {
+  assert.equal(await fixture([]).resolve(), null);
+  assert.equal(await fixture(() => Response.json({error:'upstream'})).resolve(), undefined);
 });
 
 test('search failure, stalled bodies and cancellation allow other lyric providers to proceed', async () => {

@@ -1,4 +1,5 @@
 import { BindLyricsFeedbackButton, LyricsFeedbackButton } from "../../Modules/LyricsFeedback.ts"
+import { lyricsLanguage, lyricsText } from "@Universal/Modules/LyricsText.ts"
 // Styles
 import "./style.scss"
 
@@ -65,7 +66,7 @@ const Header = `
 		</div>
 	</div>
 `.trim()
-const NoLyrics = `<span class="NoLyrics">This song doesn't have any Lyrics!</span>`
+const NoLyrics = () => `<span class="NoLyrics">${lyricsText[lyricsLanguage(Spotify.Locale?.getLocale?.() ?? navigator.language)].missing}</span>`
 
 // Query Constants
 const HeaderQuery = ".main-view-container__scroll-node-child-spacer, .main-view-container__scroll-node-child"
@@ -99,7 +100,7 @@ export default class PageView implements Giveable {
 
 		// Handle lyric-rendering changes
 		const content = container.querySelector<HTMLDivElement>(".Content")!
-		const UpdateLyricsRenderer = CreateLyricsRenderer(content, this.Maid, NoLyrics)
+		const UpdateLyricsRenderer = CreateLyricsRenderer(content, this.Maid, NoLyrics())
 
 		// Handle our controls
 		{

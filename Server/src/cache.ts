@@ -5,6 +5,7 @@ import { isSourceBlocked, lyricsTypes, validSpotifyId } from "./source-policy";
 import type { BeautifulLyrics, SourceBlock, SpotifyClientContext, TrackMetadata } from "./types";
 
 const day = 86_400_000;
+export const emptyLyricsTtlMs = 30 * 60_000;
 const ttlByType: Record<BeautifulLyrics["Type"], number> = { Syllable: 30 * day, Line: 14 * day, Static: 3 * day };
 // Keep the existing 15s + 10s provider phases intact. Transport and envelope
 // processing share a small allowance; a recovery still uses this same deadline.
@@ -185,8 +186,14 @@ export async function readOriginResponse(response: Response, identity: CacheIden
     || entry.metadataHash !== identity.metadataHash || entry.policyHash !== identity.policyHash
     || !uuidPattern.test(entry.originRunId) || !Number.isFinite(entry.generatedAt)) throw new LyricsCacheError();
   if (entry.outcome === "none" || entry.outcome === "failed") {
-    if (entry.lyrics !== undefined || entry.expiresAt !== undefined || response.headers.get("CF-Cache-Status") === "HIT"
+    if (entry.lyrics !== undefined || entry.lyricsHash !== undefined
       || response.status !== (entry.outcome === "none" ? 200 : 502)) throw new LyricsCacheError();
+    if (entry.expiresAt !== undefined) {
+      if (entry.outcome !== "none" || !Number.isFinite(entry.expiresAt) || entry.expiresAt <= now
+        || entry.expiresAt - entry.generatedAt !== emptyLyricsTtlMs) throw new LyricsCacheError();
+    } else if (response.headers.get("CF-Cache-Status")?.toUpperCase() === "HIT") {
+      throw new LyricsCacheError();
+    }
     return entry;
   }
   if (entry.outcome !== "success" || response.status !== 200 || !isCacheableLyrics(entry.lyrics)

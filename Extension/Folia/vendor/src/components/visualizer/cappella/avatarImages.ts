@@ -20,26 +20,6 @@ interface ResolveCappellaAvatarUrlInput {
     customAvatarImages?: CappellaAvatarImage[];
 }
 
-const avatarModules = import.meta.glob<{ default: string }>(
-    './avatar/*.{png,jpg,jpeg,gif,webp,svg}',
-    { eager: true },
-);
-
-const toStableAvatarImages = (): CappellaAvatarImage[] =>
-    Object.entries(avatarModules)
-        .sort(([leftPath], [rightPath]) => leftPath.localeCompare(rightPath))
-        .map(([path, mod]) => {
-            const filename = path.split('/').pop() ?? '';
-            const name = filename.replace(/\.[^.]+$/, '');
-            return {
-                id: `builtin-avatar-${name}`,
-                name,
-                url: mod.default,
-            };
-        });
-
-export const builtinAvatarImages = toStableAvatarImages();
-
 const hashString = (input: string) => {
     let hash = 2166136261;
     for (let index = 0; index < input.length; index += 1) {
@@ -83,7 +63,7 @@ export const resolveCappellaAvatarUrl = ({
     avatarIndex,
     side,
     seed,
-    avatars = builtinAvatarImages,
+    avatars = [],
     customAvatarImages,
 }: ResolveCappellaAvatarUrlInput): string | null => {
     if (avatarSource === 'color') {

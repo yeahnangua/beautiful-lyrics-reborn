@@ -17,3 +17,6 @@
 /Release/beautiful-lyrics-reborn-nebbia.*.json
   Access-Control-Allow-Origin: *
   Cache-Control: public, max-age=31536000, immutable
+/Release/beautiful-lyrics-reborn-cappella.*.json
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=31536000, immutable

@@ -1,9 +1,12 @@
 // Fixed dimensions only; events never contain song, account, token or session identifiers.
-export function createMetricsClient(runtime = globalThis, version = "unknown") {
+export function createMetricsClient(runtime = globalThis, version = "unknown", getBuild) {
   let queue = [], sending = false, stopped = false;
   const flush = async (leaving = false) => {
     if (sending || !queue.length || stopped) return;
-    const events = queue.splice(0, 20);
+    const batch = queue.splice(0, 20);
+    // Older loaders expose the verified build after module evaluation.
+    const build = getBuild?.();
+    const events = build ? batch.map(event => ({ ...event, build })) : batch;
     sending = true;
     try {
       await runtime.fetch("https://lyrics.txw.qzz.io/metrics", {
@@ -23,7 +26,7 @@ export function createMetricsClient(runtime = globalThis, version = "unknown") {
     emit(kind, dimensions = {}) {
       if (stopped || !allowed.has(kind)) return;
       const event = { kind, version };
-      for (const key of ["durationMs", "source", "outcome", "lyricsType", "view", "mode"]) {
+      for (const key of ["durationMs", "source", "outcome", "lyricsType", "view", "mode", "reason"]) {
         if (dimensions[key] !== undefined) event[key] = dimensions[key];
       }
       if (queue.length < 100) queue.push(event);

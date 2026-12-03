@@ -1,7 +1,8 @@
 import { createMetricsClient } from "../../Spices/AutoUpdate/MetricsClient.mjs"
 import { GlobalMaid } from "@Spices/Spicetify/Services/Session.ts"
+import { GetBuildId } from "./BuildId.ts"
 declare const __BUILD_VERSION__: string
-const client = createMetricsClient(globalThis, typeof __BUILD_VERSION__ === "string" ? __BUILD_VERSION__ : "dev")
+const client = createMetricsClient(globalThis, typeof __BUILD_VERSION__ === "string" ? __BUILD_VERSION__ : "dev", GetBuildId)
 export const EmitMetric = (kind: string, fields: Record<string, unknown> = {}) => client.emit(kind, fields)
 client.emit("session")
 GlobalMaid.Give(() => client.destroy())

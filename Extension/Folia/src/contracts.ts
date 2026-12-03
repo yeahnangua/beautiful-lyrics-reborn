@@ -32,6 +32,7 @@ export interface PlayerSnapshot {
   canLike: boolean;
   canPlaylist: boolean;
   canFeedback: boolean;
+  canRetryLyrics?: boolean;
   fullscreen: boolean;
   audioStatus: 'loading' | 'available' | 'unavailable';
   lyrics: LyricsState;
@@ -50,6 +51,7 @@ export interface FoliaActions {
   toggleLoop(): void;
   toggleLike(): void;
   feedback(): void;
+  retryLyrics?(): void;
   offset(): number;
   adjustOffset(delta: number): void;
   resetOffset(): void;

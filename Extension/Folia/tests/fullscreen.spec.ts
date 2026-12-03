@@ -20,7 +20,11 @@ for(const mode of modes) test(`${mode}: renders, pauses, seeks, resizes and rele
   }
   await page.screenshot({path:testInfo.outputPath(`${mode}.png`)});
   await page.getByRole('button',{name:'Pause',exact:true}).first().click();
-  await expect(page.getByRole('button',{name:'Play',exact:true}).first()).toBeVisible();
+  const play = page.getByRole('button',{name:'Play',exact:true});
+  await expect(play).toHaveCount(1);
+  await expect(play).toBeVisible();
+  await play.focus();
+  await expect(play).toBeFocused();
   await page.getByLabel('Playback position',{exact:true}).focus();await page.keyboard.press('ArrowRight');
   expect(await page.evaluate(()=> (window as any).testFolia.calls.some((call:any)=>call.type==='seek'))).toBe(true);
   await page.setViewportSize({width:850,height:650});
@@ -152,6 +156,26 @@ test('attribution: collapsed controls retain contributor links for synced/static
     fixture.update({key:'spotify:track:next',lyrics:{status:'loading',direction:'ltr',lines:[],staticLines:[]}});
   });
   await expect(page.locator('.folia-attribution')).toHaveCount(0);
+});
+
+test('playing controls retain keyboard focus when the pointer leaves the capsule', async ({page}) => {
+  await page.goto('/');
+  const controls = page.locator('.folia-controls');
+  const volume = page.getByRole('slider', {name:'Volume', exact:true});
+  await controls.hover();
+  await volume.focus();
+  await page.mouse.move(0, 0);
+  await expect(controls).toHaveAttribute('data-expanded', 'true');
+  await expect(volume).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(volume).toBeFocused();
+  await page.getByRole('button', {name:'Visual settings', exact:true}).focus();
+  await expect(controls).toHaveAttribute('data-expanded', 'false');
+  await controls.hover();
+  await page.getByRole('button', {name:'Visual settings', exact:true}).focus();
+  await expect(controls).toHaveAttribute('data-expanded', 'true');
+  await page.mouse.move(0, 0);
+  await expect(controls).toHaveAttribute('data-expanded', 'false');
 });
 
 test('Worker attribution is an ordinary final lyric without a second provider caption', async ({page}) => {

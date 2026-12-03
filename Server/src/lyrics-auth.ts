@@ -17,7 +17,7 @@ export const lyricsCorsHeaders = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers":
     `Authorization, Content-Type, User-Agent, X-Spotify-App-Platform, X-Spotify-App-Version, ${LyricsSessionHeader}`,
-  "Access-Control-Expose-Headers": "Retry-After, X-Lyrics-Cache",
+  "Access-Control-Expose-Headers": "Retry-After, X-Lyrics-Cache, X-Lyrics-Result",
   // Chromium caps preflight reuse at two hours; without this it is five seconds.
   "Access-Control-Max-Age": "7200"
 };

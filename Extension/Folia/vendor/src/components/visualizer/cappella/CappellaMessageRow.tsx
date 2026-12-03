@@ -3,7 +3,7 @@ import { motion, useMotionValueEvent, type MotionValue } from 'framer-motion';
 import { type CappellaTuning, type Theme } from '../../../types';
 import { resolveThemeFontWeight } from '../../../utils/fontStacks';
 import { mixColors } from '../../../utils/colorMix';
-import { builtinAvatarImages, type CappellaAvatarImage, resolveCappellaAvatarUrl } from './avatarImages';
+import { type CappellaAvatarImage, resolveCappellaAvatarUrl } from './avatarImages';
 import { type CappellaIntensityConfig, type CappellaMessage, type CappellaTimedMessage, type PreparedBubbleMetrics, isTimedMessage } from './cappellaTypes';
 import { CAPPELLA_BUBBLE_FONT_WEIGHT } from './cappellaConstants';
 import { getBubbleTargetCharacterCount, getCharacterCountAtTime, getTimestampReadyTime } from './cappellaReveal';
@@ -26,6 +26,7 @@ interface CappellaMessageRowProps {
     maxTextWidth: number;
     metricsCache: React.MutableRefObject<Map<string, PreparedBubbleMetrics>>;
     intensityConfig: CappellaIntensityConfig;
+    builtinAvatarImages: CappellaAvatarImage[];
     customAvatarImages?: CappellaAvatarImage[];
 }
 
@@ -41,6 +42,7 @@ export const CappellaMessageRow = React.forwardRef<HTMLDivElement, CappellaMessa
     maxTextWidth,
     metricsCache,
     intensityConfig,
+    builtinAvatarImages,
     customAvatarImages,
 }, ref) => {
     const isRight = message.side === 'right';

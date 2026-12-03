@@ -41,7 +41,11 @@ export function recordUpstreamResult(context: RequestContext | undefined, detail
     const defined = Object.fromEntries(Object.entries(codes).filter(([, code]) => Number.isFinite(code)));
     if (Object.keys(defined).length > 0) event.codes = defined;
   }
-  if (event.outcome === "success" && (details.result === "api_error" || details.result === "invalid_payload")) {
+  if ((event.outcome === "success" || event.status === 404) &&
+      (details.result === "no_results" || details.result === "no_match" || details.result === "no_lyrics"
+        || details.result === "no_line_lyrics" || details.result === "no_syllable_lyrics" || details.result === "instrumental")) {
+    event.outcome = "none";
+  } else if (event.outcome === "success" && (details.result === "api_error" || details.result === "invalid_payload")) {
     event.outcome = "failed";
   }
 }
@@ -92,6 +96,7 @@ export function contextFetch(fetchImpl: typeof fetch, context: RequestContext = 
       return await abortable(async () => {
         const inputHeaders = init?.headers ?? (input instanceof Request ? input.headers : undefined);
         const headers = options.preserveUserAgent ? new Headers(inputHeaders) : WithUserAgent(inputHeaders);
+        event.requested = true;
         const response = await fetchImpl(input, { ...init, headers, signal: scope.signal });
         if (scope.signal.aborted) await response.body?.cancel().catch(() => {});
         scope.signal.throwIfAborted();

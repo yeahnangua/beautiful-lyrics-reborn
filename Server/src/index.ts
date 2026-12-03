@@ -19,7 +19,7 @@ import { createLyricsService, type LyricsService } from "./service";
 import type { BeautifulLyrics, SpotifyClientContext, TrackMetadata } from "./types";
 import { dashboardHtml } from "./dashboard";
 import { cacheIdentity, cacheStatus, createOriginRequest, originBudgetMs, readOriginResponse, LyricsCacheError, type OriginBinding, type OriginContext } from "./cache";
-import { validateLyricsInput } from "./request-boundaries";
+import { clientNetwork, validateLyricsInput } from "./request-boundaries";
 import { cachedStatistics } from "./statistics-cache";
 import { createLyricsOrigin, keepAlive } from "./lyrics-origin";
 import { Abortable, CreateAbortScope } from "../../Universal/Modules/Async";
@@ -142,6 +142,7 @@ function extractTrackMetadata(url: URL, trackId: string): TrackMetadata | undefi
 
 export type WorkerEnv = FeedbackEnv & MetricsEnv & LyricsAuthEnv & {
   STATS_LIMITER?: RateLimit;
+  LYRICS_POLICY_LIMITER?: RateLimit;
   RELEASE_ASSETS?: Fetcher;
   STATS?: AnalyticsEngineDataset;
   STATS_ACCOUNT_ID?: string;
@@ -167,7 +168,7 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
     WHERE timestamp > NOW() - INTERVAL '${days}' DAY
     GROUP BY outcome`;
 
-  const response = await fetch(
+  const summary = fetch(
     `https://api.cloudflare.com/client/v4/accounts/${env.STATS_ACCOUNT_ID}/analytics_engine/sql`,
     {
       method: "POST",
@@ -176,6 +177,10 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
       signal: AbortSignal.timeout(10000)
     }
   );
+  const detailed = detailedStatistics(env, days).catch(() => ({
+    available: false, server: [], providers: [], client: [], auth: [], trend: [], latency: [], providerLatency: [], cache: [], origins: []
+  }));
+  const response = await summary;
   if (!response.ok) {
     return new Response("Statistics unavailable", {
       status: 502,
@@ -196,10 +201,7 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
     ])
   );
 
-  let metrics;
-  try { metrics = await detailedStatistics(env, days); }
-  catch { metrics = { available: false, server: [], providers: [], client: [], trend: [], latency: [], providerLatency: [], cache: [], origins: [] }; }
-  const result = jsonResponse({ days, total, ...stats, metrics });
+  const result = jsonResponse({ days, total, ...stats, metrics: await detailed });
   result.headers.set("Cache-Control", "no-store");
   return result;
 }
@@ -243,6 +245,9 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
         catch { return new Response("Invalid track ID", { status: 400, headers }); }
         if (!validSpotifyId(spotifyId)) return new Response("Invalid track ID", { status: 400, headers });
         try {
+          if (env.LYRICS_POLICY_LIMITER && !(await env.LYRICS_POLICY_LIMITER.limit({ key: clientNetwork(request) })).success) {
+            return new Response("Rate limited", { status: 429, headers: { ...headers, "Retry-After": "60" } });
+          }
           if (!env.FEEDBACK_DB) throw new Error("Missing source policy database");
           const response = jsonResponse({ blocks: await loadSourcePolicy(env.FEEDBACK_DB, spotifyId) });
           response.headers.set("Cache-Control", "no-store");
@@ -301,6 +306,7 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
       };
       let lyrics: BeautifulLyrics | undefined;
       let failed = false;
+      let confirmedNone = false;
       let loggedByOrigin = false;
       try {
         request.signal.throwIfAborted();
@@ -333,6 +339,7 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
         };
         const scope = CreateAbortScope(originBudgetMs, request.signal);
         try {
+          let refreshingEmpty = false;
           const clientContext = extractSpotifyClientContext(request);
           const context: OriginContext = {
             sourceBlocks: normalized.sourceBlocks, deadline: scope.Deadline, triggerRequestId: diagnostics.id,
@@ -367,10 +374,16 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
               if (rawStatus) diagnostics.edgeCacheStatus = rawStatus;
               diagnostics.originRunId = entry.originRunId;
               diagnostics.cacheGeneratedAt = new Date(entry.generatedAt).toISOString();
+              if (!bypass && status === "hit" && entry.outcome === "none" && url.searchParams.get("refresh") === "1") {
+                refreshingEmpty = true;
+                continue;
+              }
               diagnostics.outcome = entry.outcome;
+              confirmedNone = entry.outcome === "none" && entry.expiresAt !== undefined;
               failed = entry.outcome === "failed";
               lyrics = entry.lyrics;
               if (lyrics) {
+                if (refreshingEmpty) keepAlive(ctx, origin.purgeEntry(normalized.identity).catch(() => {}));
                 lyrics.RequestId = diagnostics.id;
                 lyrics.RetrievedAt = diagnostics.startedAt;
                 lyrics.LyricsHash = entry.lyricsHash!;
@@ -411,7 +424,7 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
       recordOutcome(env, lyrics);
 
       if (lyrics === undefined) {
-        return emptyLyricsResponse(cacheHeaders);
+        return emptyLyricsResponse({ ...cacheHeaders, "X-Lyrics-Result": confirmedNone ? "none" : "unconfirmed" });
       }
 
       return jsonResponse(appendAttributionLyric(lyrics, metadata?.durationSeconds), { ...lyricsResponseHeaders, ...cacheHeaders });

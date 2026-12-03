@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { createAccessTokenProvider, getPlatformToken } from '../Spices/Spicetify/Services/AccessToken.ts';
+import { LyricsSessionError } from '../Spices/Spicetify/Services/LyricsSession.ts';
 import { getTrackIsrc } from '../Spices/Spicetify/Services/TrackInformation.ts';
-import { Abortable, CreateAbortScope } from '../../Universal/Modules/Async.ts';
+import { Abortable, CreateAbortScope, Delay } from '../../Universal/Modules/Async.ts';
 import { Revision } from '../../Universal/Modules/Revision.ts';
 import { compileWithStyles, injectStyles } from '../Spices/Build/Styles.mjs';
 import { Maid } from '../../Universal/Modules/Maid.ts';
@@ -14,7 +15,10 @@ const deferred = () => { let resolve, reject; const promise = new Promise((a,b) 
 const token = () => ({accessToken:'valid',expiresAtTime:Date.now()+60000,tokenType:'Bearer'});
 const fast = {timeoutMs:10,retryDelayMs:1};
 const read = path => readFile(new URL(path,import.meta.url),'utf8');
-const evaluate = (source, mocks, result) => { mocks={BeginLyricsMeasurement(){},EmitMetric(){},ResolveTrackIsrc:async()=>undefined,...mocks};return new Function(...Object.keys(mocks), stripTypeScriptTypes(source, { mode: "transform" }).replace(/^import[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm,'').replace(/\bexport\s+/g,'') + `\nreturn ${result};`)(...Object.values(mocks)); };
+const evaluate = (source, mocks, result) => { mocks={BeginLyricsMeasurement(){},EmitMetric(){},ResolveTrackIsrc:async()=>undefined,...lyricsFetch,...mocks};return new Function(...Object.keys(mocks), stripTypeScriptTypes(source, { mode: "transform" }).replace(/^import[\s\S]*?from\s+["'][^"']+["'];?\s*$/gm,'').replace(/\bexport\s+/g,'') + `\nreturn ${result};`)(...Object.values(mocks)); };
+let lyricsFetch;
+lyricsFetch = evaluate(await read('../Spices/Spicetify/Services/Player/LyricsFetch.ts'),
+  { Abortable, CreateAbortScope, Delay, LyricsSessionError }, '({RequestLyrics,LyricsFailureReason,LyricsLoadError})');
 const lyricsLoader = source => source.slice(source.indexOf('let lyricsController:'),source.indexOf('export const RetrySongLyricsIfMissing'));
 
 test('token shares in-flight work, retries once, and reuses valid cache', async () => {
@@ -248,9 +252,9 @@ test('feedback captures the current song and lyrics before a song change',async(
  const capture=source.slice(source.indexOf('export const CaptureLyricsFeedback'),source.indexOf('export const BindLyricsFeedbackButton'));
  const snapshot={Type:'Static',Lines:[{Text:'original'}],Source:{Provider:'spotify',Transport:'direct'},RequestId:'request-a',LyricsHash:'hash-a'};
  const state=evaluate('let Song=initialSong,SongDetails=initialDetails,SongProviderLyrics=original,SongLyrics=displayed,HaveSongLyricsLoaded=true,SongLyricsFromCache=true,Timestamp=10;'+capture,
- {initialSong:{Type:'Streamed',Id:'songA'},initialDetails:{IsLocal:false,Name:'Song A',Artists:[{Name:'Artist A'}]},original:snapshot,displayed:structuredClone(snapshot),SpotifyPlayer:{data:{}},Build:{Version:'5.2.2'},GetLyricsOffset:()=>.2},
+ {initialSong:{Type:'Streamed',Id:'songA'},initialDetails:{IsLocal:false,Name:'Song A',Artists:[{Name:'Artist A'}]},original:snapshot,displayed:structuredClone(snapshot),SpotifyPlayer:{data:{}},Build:{Version:'5.2.2'},GetBuildId:()=> '0011223344556677',GetLyricsOffset:()=>.2},
  '({capture:CaptureLyricsFeedback,change:()=>{Song={Type:"Streamed",Id:"songB"};SongLyrics.Lines[0].Text="new";SongProviderLyrics=undefined}})');
- const captured=state.capture();state.change();assert.equal(captured.track.id,'songA');assert.equal(captured.original.Lines[0].Text,'original');assert.equal(captured.displayed.Lines[0].Text,'original');assert.equal(captured.playbackPosition,10);assert.equal(captured.lyricsOffset,.2);assert.equal(captured.fromCache,true);assert.equal(state.capture(),undefined);
+ const captured=state.capture();state.change();assert.equal(captured.track.id,'songA');assert.equal(captured.extensionBuild,'0011223344556677');assert.equal(captured.original.Lines[0].Text,'original');assert.equal(captured.displayed.Lines[0].Text,'original');assert.equal(captured.playbackPosition,10);assert.equal(captured.lyricsOffset,.2);assert.equal(captured.fromCache,true);assert.equal(state.capture(),undefined);
 });
 
 test('actual lyric loader regenerates mismatched transformed caches and never publishes after switching songs', async()=>{
@@ -276,21 +280,21 @@ test('actual lyric loader regenerates mismatched transformed caches and never pu
 
 const flushLyrics = () => new Promise(resolve => setImmediate(resolve));
 const prefetchLyrics = id => ({Type:'Static',Lines:[{Text:id}],RequestId:id,LyricsHash:id});
-async function setupLyricsPrefetch({queue=['B','C'],cache=new Map(),readCache=id=>Promise.resolve(cache.get(id)),resolveIsrc=async()=>undefined,resolveApple=async()=>undefined}={}) {
+async function setupLyricsPrefetch({queue=['B','C'],cache=new Map(),readCache=id=>Promise.resolve(cache.get(id)),resolveIsrc=async()=>undefined,resolveApple=async()=>null}={}) {
  const code=lyricsLoader(await read('../Spices/Spicetify/Services/Player/mod.ts'));
  const requests=[],published=[],cached=[],cleanup=[],metrics=[];
  const track=id=>({type:'track',isLocal:false,uri:'spotify:track:'+id,name:id,duration:{milliseconds:180000}});
  const player={data:{nextItems:queue.map(track)}};
  const state=evaluate('let Song={Type:"Streamed",Id:"A",Duration:180},SongLyrics,SongProviderLyrics,SongLyricsFromCache=false,HaveSongLyricsLoaded=false;'+code,
   {EmitMetric:(kind,fields)=>metrics.push({kind,...fields}),PlayerMaid:{Give:fn=>cleanup.push(fn)},SpotifyPlayer:player,SpotifyURI:{from:uri=>({id:uri.split(':').at(-1)})},track,
-   ProviderLyricsStore:{GetItem:readCache,SetItem:async(id,value)=>{cached.push(id);cache.set(id,value)}},
+   ProviderLyricsStore:{GetItem:readCache,SetItem:async(id,value)=>{cached.push(id);cache.set(id,value)},DeleteItem:async id=>cache.delete(id)},
    TransformedLyricsStore:{GetItem:async()=>undefined,SetItem:async()=>{}},
    BuildLyricsRequestURL:id=>'https://example.test/lyrics/'+id,TransformProviderLyrics:async value=>({...value,Language:'eng'}),
    SongLyricsLoadedSignal:{Fire:()=>published.push(state.state())},ShouldRefreshCachedLyrics:async()=>false,
    SpotifyPlatform:{PlatformData:{app_platform:'test'},version:'test'},GetSpotifyAccessToken:async()=> 'token',ResolveAppleMusicId:resolveApple,ResolveTrackIsrc:resolveIsrc,
-   FetchLyrics:(url,{signal})=>{const pending=deferred();requests.push({id:new URL(url).pathname.split('/').at(-1),url:new URL(url),signal,resolve:value=>pending.resolve(Response.json(value)),reject:pending.reject});return pending.promise;},
+   FetchLyrics:(url,{signal})=>{const pending=deferred();requests.push({id:new URL(url).pathname.split('/').at(-1),url:new URL(url),signal,resolve:value=>pending.resolve(Response.json(value)),empty:confirmed=>pending.resolve(new Response('',{headers:{'X-Lyrics-Result':confirmed?'none':'unconfirmed'}})),reject:pending.reject});return pending.promise;},
    Abortable,CreateAbortScope,LyricsCacheExpiration:()=>{},Delay:async()=>{}},
-  '({prefetch:PrefetchUpcomingLyrics,load:(id,queue)=>{Song=id===undefined?undefined:{Type:"Streamed",Id:id,Duration:180};SpotifyPlayer.data={nextItems:queue.map(track)};LoadSongLyrics()},state:()=>({SongLyrics,SongProviderLyrics,SongLyricsFromCache,HaveSongLyricsLoaded})})');
+  '({prefetch:PrefetchUpcomingLyrics,load:(id,queue,refresh)=>{Song=id===undefined?undefined:{Type:"Streamed",Id:id,Duration:180};SpotifyPlayer.data={nextItems:queue.map(track)};LoadSongLyrics(refresh,refresh)},state:()=>({SongLyrics,SongProviderLyrics,SongLyricsFromCache,HaveSongLyricsLoaded})})');
  return {...state,player,requests,published,cached,metrics,destroy:()=>cleanup.forEach(fn=>fn())};
 }
 
@@ -382,15 +386,32 @@ test('rapid switching cancels obsolete requests, ignores late replies, and teard
  } finally { app.destroy(); }
 });
 
-test('foreground retries failed or empty prefetches instead of failing the lyric load',async()=>{
- for(const fail of [request=>request.reject(Error('offline')),request=>request.resolve(false)]) {
-  const app=await setupLyricsPrefetch({queue:['B']});
+test('foreground recovers after a failed prefetch',async()=>{
+ const app=await setupLyricsPrefetch({queue:['B']});
+ try {
+  app.prefetch();await flushLyrics();app.load('B',[]);await flushLyrics();
+  assert.equal(app.requests.length,1);app.requests[0].reject(Error('offline'));await flushLyrics();
+  assert.equal(app.requests.length,2);app.requests[1].resolve(prefetchLyrics('recovered'));await flushLyrics();
+  assert.equal(app.state().SongLyrics.RequestId,'recovered');assert.equal(app.published.length,1);
+ } finally { app.destroy(); }
+});
+
+test('prefetch misses are reused, with persistent storage reserved for confirmed misses',async()=>{
+ for (const confirmed of [false,true]) {
+  const cache=new Map(),app=await setupLyricsPrefetch({queue:['B'],cache});
   try {
-   app.prefetch();await flushLyrics();app.load('B',[]);await flushLyrics();
-   assert.equal(app.requests.length,1);fail(app.requests[0]);await flushLyrics();
-   assert.equal(app.requests.length,2);app.requests[1].resolve(prefetchLyrics('recovered'));await flushLyrics();
-   assert.equal(app.state().SongLyrics.RequestId,'recovered');assert.equal(app.published.length,1);
-  } finally { app.destroy(); }
+   app.prefetch();await flushLyrics();app.requests[0].empty(confirmed);await flushLyrics();
+   app.load('B',[]);await flushLyrics();
+   assert.equal(app.requests.length,1);
+   assert.equal(cache.has('B'),confirmed);
+   assert.equal(app.metrics.at(-1).outcome,'none');
+   assert.equal(app.metrics.at(-1).reason,confirmed?undefined:'unconfirmed');
+   app.load('B',[],true);await flushLyrics();
+   assert.equal(app.requests.length,2);
+   assert.equal(app.requests[1].url.searchParams.get('refresh'),'1');
+   app.requests[1].resolve(prefetchLyrics('recovered'));await flushLyrics();
+   assert.equal(app.state().SongLyrics.RequestId,'recovered');
+  } finally {app.destroy();}
  }
 });
 

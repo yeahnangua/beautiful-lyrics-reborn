@@ -63,7 +63,7 @@ async function getJson(
   recordUpstreamResult(getFetchContext(fetchImpl), { operation });
 
   if (response.ok === false) {
-    recordUpstreamResult(getFetchContext(fetchImpl), { result: "http_error" });
+    recordUpstreamResult(getFetchContext(fetchImpl), { result: operation === "lyrics" && response.status === 404 ? "no_lyrics" : "http_error" });
     return undefined;
   }
 

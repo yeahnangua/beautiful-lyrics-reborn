@@ -66,7 +66,11 @@ export function App({ model, actions }: { model: FoliaModel; actions: FoliaActio
       {settings.showLyrics && player.lyrics.status === 'static' && <section className="folia-static" aria-label={t('static')} style={{ fontSize: `${1.5 * settings.fontScale}rem` }}>
         <small>{t('static')}</small>{player.lyrics.staticLines.map((line, i) => <p key={i}>{line || '\u00a0'}</p>)}
       </section>}
-      {settings.showLyrics && !timed && player.lyrics.status !== 'static' && <div className="folia-empty" role="status">{t(player.lyrics.status)}</div>}
+      {settings.showLyrics && !timed && player.lyrics.status !== 'static' && <div className="folia-empty">
+        <div role="status">{t(player.lyrics.status)}</div>
+        {player.lyrics.status === 'missing' && player.canRetryLyrics && actions.retryLyrics &&
+          <button type="button" onClick={actions.retryLyrics}>{t('retryLyrics')}</button>}
+      </div>}
     </>}</div>
     {failed && <p className="folia-failure" role="alert">{t('failed')}</p>}
     <Controls player={player} time={model.time} actions={actions} panel={name => model.change({ panel: panel === name ? null : name })} />

@@ -50,5 +50,12 @@ test('every registered provider is selectable, filterable and blockable from fee
     await page.locator('#close').click();
   }
   expect(filters).toEqual(['betterlyrics', 'betterlyrics-qq', 'betterlyrics-kugou', 'unison']);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const view = page.locator('#rows').getByRole('button', { name: '查看', exact: true });
+  await view.scrollIntoViewIfNeeded();
+  await expect(view).toBeInViewport();
+  await view.click();
+  await expect(page.locator('#metadata')).toContainText('unison · 直连');
+  await expect(page.locator('#metadata')).not.toContainText('2026-11-17T00:00:00Z');
   expect(errors).toEqual([]);
 });

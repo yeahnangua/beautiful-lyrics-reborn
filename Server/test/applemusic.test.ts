@@ -83,7 +83,7 @@ describe("Apple Music via Paxsenix", () => {
     const attempt = trace();
     expect(await createAppleMusicProvider(fetchMock).getLyrics(track, { trace: attempt })).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(attempt.upstream).toMatchObject([{ status, result, outcome: result === "no_lyrics" ? "success" : "failed" }]);
+    expect(attempt.upstream).toMatchObject([{ status, result, outcome: result === "no_lyrics" ? "none" : "failed" }]);
     if (payload && "error" in payload) expect(attempt.upstream[0]?.codes).toEqual({ code: 503 });
   });
 

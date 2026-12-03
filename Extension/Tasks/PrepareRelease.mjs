@@ -15,7 +15,7 @@ if(remote.stdout.trim()){
  if(files.status!==0)throw Error('Cannot list published assets');
  await mkdir(join(root,directory),{recursive:true});
  for(const file of files.stdout.trim().split('\n')){
-  if(!/^Extension\/Builds\/Release\/beautiful-lyrics-reborn(?:-fullscreen|-nebbia)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(file))continue;
+  if(!/^Extension\/Builds\/Release\/beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(file))continue;
   const blob=spawnSync('git',['show','origin/releases:'+file],{cwd:root,maxBuffer:30*1024*1024});
   if(blob.status!==0)throw Error('Cannot restore '+file);
   await writeFile(join(root,file),blob.stdout);

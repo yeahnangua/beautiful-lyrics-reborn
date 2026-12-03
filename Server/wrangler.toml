@@ -70,6 +70,11 @@ name = "STATS_LIMITER"
 namespace_id = "823609"
 simple = { limit = 10, period = 60 }
 
+[[ratelimits]]
+name = "LYRICS_POLICY_LIMITER"
+namespace_id = "823610"
+simple = { limit = 120, period = 60 }
+
 # Required, independent signing secret (at least 32 random bytes):
 # wrangler secret put LYRICS_SESSION_SECRET
 

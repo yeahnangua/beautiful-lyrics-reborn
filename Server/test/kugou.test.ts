@@ -159,6 +159,6 @@ it("retains matched IDs even when the downloaded lyrics are unusable, excluding 
     .mockResolvedValueOnce(json({ status: 200, content: encodedLineOnly }));
   expect(await createKugouProvider(fetchMock as typeof fetch).getSyllableLyrics(track, { trace })).toBeUndefined();
   expect(trace.matches).toEqual([{ Provider: "kugou", Transport: "direct", LyricsId: "1", MatchedTitle: "范例歌曲" }]);
-  expect(trace.upstream.every(event => event.outcome === "success")).toBe(true);
+  expect(trace.upstream.map(event => event.outcome)).toEqual(["success", "none"]);
   expect(JSON.stringify(trace)).not.toContain("test-key");
 });

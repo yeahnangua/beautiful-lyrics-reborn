@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "version": "5.4.0",
-  "sha256": "2d6b15320405b16853f0e031bc2300d795a9b057b08972d39e91e03020243d84",
-  "file": "beautiful-lyrics-reborn.2d6b15320405b168.mjs",
+  "sha256": "096f863b16d2113f0d7ed6c6b2c8d19ef74313370ee1f1a35d3e513e3a94b10d",
+  "file": "beautiful-lyrics-reborn.096f863b16d2113f.mjs",
   "fullscreen": {
     "api": 2,
-    "sha256": "30fa673fa6fd27eb7b2cdbac14a1e0010273c563b25ea15b9c63f53ba6796376",
-    "file": "beautiful-lyrics-reborn-fullscreen.30fa673fa6fd27eb.mjs",
+    "sha256": "2bfb2cce54fca0baa85cb0856e323e56757d5660595d69537a1bf2bd42417616",
+    "file": "beautiful-lyrics-reborn-fullscreen.2bfb2cce54fca0ba.mjs",
     "assets": {
       "nebbia": {
         "file": "beautiful-lyrics-reborn-nebbia.90c46509adeddec9.json",

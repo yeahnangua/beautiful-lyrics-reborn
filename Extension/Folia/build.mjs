@@ -3,6 +3,7 @@ import { readFile, readdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateNebbiaFiles } from './nebbia-strokes-build.mjs';
+import { licenseBanner, licenseURL } from '../Spices/Build/License.mjs';
 import { createHash } from 'node:crypto';
 
 // Build a self-contained ES module; CSS stays inside its Shadow DOM, never in Spotify's document.
@@ -62,4 +63,6 @@ for (const name of [...bundledPackages].sort()) {
 }
 await writeFile('dist/THIRD_PARTY_NOTICES.txt', notices);
 const runtime = await readFile('dist/folia.mjs', 'utf8');
-await writeFile('dist/folia.mjs', `/*!\n${notices.replaceAll('*/', '* /')}\n*/\n${runtime}`);
+// The offline host already includes the Reborn notice in the same file.
+const banner = inline ? '' : licenseBanner(await readFile(licenseURL, 'utf8'));
+await writeFile('dist/folia.mjs', `${banner}/*!\n${notices.replaceAll('*/', '* /')}\n*/\n${runtime}`);

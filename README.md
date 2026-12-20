@@ -148,9 +148,11 @@ surfbryce. The original upstream repository did not include a license file at
 the time this reborn work was prepared, so original upstream code remains
 attributed to its original author.
 
-New reborn changes, including the Worker server in `Server/`, are released
-under the GNU Affero General Public License v3.0 or later. See `LICENSE` and
-`NOTICE.md`.
+yeahnangua's original Reborn work, including the Cloudflare Worker code in
+`Server/`, is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+See [NOTICE.md](NOTICE.md) for the scope of this grant and the terms for
+upstream code and other contributors' work, including the AGPL-licensed
+Spicy Lyrics contribution.
 
 The fullscreen visualizers are adapted from Folia by chthollyphile and its
 contributors, under AGPL-3.0. The upstream revision, preserved license and

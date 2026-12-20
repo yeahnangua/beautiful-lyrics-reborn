@@ -5,15 +5,27 @@ Beautiful Lyrics Spicetify extension by surfbryce:
 
 https://github.com/surfbryce/beautiful-lyrics
 
-The reborn changes in this repository, including the Cloudflare Worker server
-under `Server/`, are licensed under AGPL-3.0-or-later, except where noted below.
+Copyright (c) 2026 yeahnangua. The [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
+covers yeahnangua's original Reborn changes, including the Cloudflare Worker
+code in `Server/`. Its SPDX identifier is `LicenseRef-MITNC-1.0`.
 
 The original upstream project did not include a license file at the time this
 repository was prepared. Copyright in original upstream code remains with the
 original copyright holders. This notice is included to preserve attribution and
 to make the licensing boundary explicit.
 
-Third-party dependencies retain their own licenses.
+Third-party dependencies retain their own licenses. Where the AGPL covers a
+combined work, its terms apply to the work as a whole. The MITNC exclusion
+applies only to the separate MITNC grant.
+
+Spicy Lyrics contribution
+-------------------------
+
+The portions contributed by jmmwzjtjp6-max in
+[commit a9714c9](https://github.com/yeahnangua/beautiful-lyrics-reborn/commit/a9714c9cabc223ecc6b23d9f7a068d225c609a1a)
+are licensed under AGPL-3.0-or-later. They include the Spicy Lyrics provider,
+attribution rendering and cache changes. The [AGPL v3 text](Extension/Folia/vendor/LICENSE)
+is included in this repository.
 
 Folia fullscreen visualizers
 ---------------------------
@@ -60,8 +72,7 @@ The 2026-10-28 update adds direct NetEase LRC fallback.
 Copyright in the upstream portions remains with the Spicetify contributors.
 These adaptations retain the upstream GNU Lesser General Public License v2.1;
 the complete license is included in LICENSES/Spicetify-LGPL-2.1.txt. They are
-distributed without warranty. The surrounding Reborn service retains its
-AGPL-3.0-or-later license.
+distributed without warranty.
 
 lrcmux KuGou adaptation
 ----------------------

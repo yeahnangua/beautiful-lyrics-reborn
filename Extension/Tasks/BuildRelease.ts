@@ -1,4 +1,4 @@
-import Bundle from "@Spices/Build/Bundle.ts"
+import Bundle, { RebornLicenseBanner } from "@Spices/Build/Bundle.ts"
 import { BuildVersion } from "@Spices/Build/BuildDetails.ts"
 
 // Build the runtime first so the main payload pins its exact verified bytes.
@@ -32,7 +32,7 @@ try {
 	if (!(error instanceof Deno.errors.NotFound)) throw error
 	await Deno.writeTextFile(path, output)
 }
-const loader = await Deno.readTextFile("./Spices/AutoUpdate/ReleaseLoader.mjs")
+const loader = RebornLicenseBanner + await Deno.readTextFile("./Spices/AutoUpdate/ReleaseLoader.mjs")
 await Deno.writeTextFile(`${directory}/beautiful-lyrics-reborn.mjs`, `${loader}\nawait startReleaseLoader(${JSON.stringify(release)});\n`)
 // Publish the pointer last; Worker assets are deployed together as one version.
 await Deno.writeTextFile(`${directory}/latest.json`, JSON.stringify(release, null, 2) + "\n")

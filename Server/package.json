@@ -1,7 +1,7 @@
 {
   "name": "beautiful-lyrics-reborn-server",
   "private": true,
-  "license": "AGPL-3.0-or-later",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787",

@@ -1,5 +1,6 @@
 /// <reference lib="deno.ns" />
 import { compileWithStyles, injectStyles } from "./Styles.mjs"
+import { licenseBanner, licenseURL } from "./License.mjs"
 // System Imports
 import { dirname, join, resolve, relative } from "jsr:@std/path@0.223.0"
 import { ensureDir } from "jsr:@std/fs@0.223.0"
@@ -15,6 +16,9 @@ import PostCSS from "npm:postcss@8.4.38"
 import AutoPrefixer from "npm:autoprefixer@10.4.19"
 import CSSNano from "npm:cssnano@6.1.2"
 import CSSAdvancedNanoPreset from "npm:cssnano-preset-advanced@6.1.2"
+
+export const RebornLicenseBanner = licenseBanner(await Deno.readTextFile(licenseURL))
+
 // Helper functions
 const WriteTextFile = (path: string, contents: string): Promise<void> => {
 	return (
@@ -166,6 +170,7 @@ export default async (bundleConfiguration: BundleConfiguration = {}): Promise<un
 		metafile: true,
 		sourcemap: buildDirectory === undefined ? false : "linked",
 		minify: applyOptimizations,
+		banner: { js: RebornLicenseBanner },
 		legalComments: "inline",
 		define: { __FULLSCREEN_RELEASE__: JSON.stringify(bundleConfiguration.FullscreenRelease ?? null), __BUILD_VERSION__: JSON.stringify(BuildVersion) },
 		write: false

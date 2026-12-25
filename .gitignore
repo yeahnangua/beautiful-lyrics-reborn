@@ -152,6 +152,7 @@ Extension/Builds/Test/*
 Extension/Builds/Release/bundle@*.*
 Extension/Builds/Release/beautiful-lyrics-reborn.*.mjs
 Extension/Builds/Release/beautiful-lyrics-reborn-fullscreen.*.mjs
+Extension/Builds/Release/beautiful-lyrics-reborn-renderer.*.mjs
 Extension/Builds/Release/beautiful-lyrics-reborn-nebbia.*.json
 Extension/Builds/Release/beautiful-lyrics-reborn-cappella.*.json
 Cloudflare/
@@ -168,6 +169,7 @@ Server/wrangler.databases.*.toml
 
 # Folia intermediate and browser verification outputs
 Extension/Folia/dist/
+Extension/Folia/dist-inline/
 Extension/Folia/test-results/
 Extension/Folia/playwright-report/
 Extension/Builds/Offline/

@@ -46,7 +46,9 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: Extension/Folia/package-lock.json
+          cache-dependency-path: |
+            Extension/Folia/package-lock.json
+            Server/package-lock.json
 
       - name: Install Folia build dependencies
         working-directory: Extension/Folia
@@ -73,6 +75,7 @@ jobs:
       - name: Test extension runtime and loader
         run: |
           node --test Extension/Tests/*.test.mjs
+          node --test Extension/Tests/Artifacts/*.test.mjs
           cd Extension
           deno test --allow-read --allow-write Tests/DebugServer.test.ts
 

@@ -10,7 +10,7 @@ import { createSpotifyProvider } from "../src/providers/spotify";
 import { createLrclibProvider } from "../src/providers/lrclib";
 import { createLrcRedProvider } from "../src/providers/lrcred";
 import { redTtml } from "./lrcred-fixtures";
-import { createSpicyLyricsProvider, setSpicyLyricsApiKey } from "../src/providers/spicylyrics";
+import { createSpicyLyricsProvider } from "../src/providers/spicylyrics";
 import type { ProviderAttempt, ProviderClients, RequestDiagnostics } from "../src/types";
 import { lyricsAuthFixture } from "./lyrics-auth-fixture";
 
@@ -72,7 +72,7 @@ beforeEach(() => {
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
-afterEach(() => { setSpicyLyricsApiKey(undefined); vi.restoreAllMocks(); });
+afterEach(() => { vi.restoreAllMocks(); });
 
 describe("Worker lyrics query logs", () => {
   it("returns lrc.red credits and logs the selected source without the lyric payload", async () => {

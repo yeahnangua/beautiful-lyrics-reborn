@@ -71,7 +71,7 @@ function source(value: unknown): LyricsSource | undefined {
   }
   return result;
 }
-const snapshotKeys = new Set(["Type", "Text", "Lines", "Content", "StartTime", "EndTime", "OppositeAligned", "Lead", "Background", "Syllables", "IsPartOfWord", "NaturalAlignment", "Language"]);
+const snapshotKeys = new Set(["Type", "Text", "Lines", "Content", "StartTime", "EndTime", "OppositeAligned", "Lead", "Background", "Syllables", "IsPartOfWord", "NaturalAlignment", "Language", "IsAttribution"]);
 function cleanSnapshot(value: unknown, depth = 0): unknown {
   if (depth > 8) throw new HttpError(400, "Invalid snapshot depth");
   if (typeof value === "string") { text(value, 10000); return value; }
@@ -121,7 +121,7 @@ async function ingress(request: Request, limiter: RateLimit | undefined): Promis
   if (!(await limiter.limit({ key: clientNetwork(request) })).success) throw new HttpError(429, "Too many requests; retry in a minute");
 }
 async function rateLimit(db: D1Database, request: Request, kind: string, limit = 5): Promise<void> {
-  const key = await sha256(kind + ":" + (kind === "login-global" ? "all" : clientNetwork(request)));
+  const key = await sha256(kind + ":" + (kind.endsWith("-global") ? "all" : clientNetwork(request)));
   const minute = Math.floor(Date.now() / 60000);
   const row = await db.prepare(`INSERT INTO rate_limits(key,minute,count) VALUES(?,?,1)
     ON CONFLICT(key,minute) DO UPDATE SET count=count+1 WHERE count<? RETURNING count`).bind(key, minute, limit).first<{ count: number }>();
@@ -214,10 +214,18 @@ export async function feedbackResponse(request: Request, env: FeedbackEnv): Prom
     if (isReport) {
       if (request.method !== "POST") throw new HttpError(405, "Method not allowed");
       await ingress(request, env.REPORT_INGRESS_LIMITER);
-      const payload = reportPayload(await body(request));
-      const previous = await db.prepare("SELECT id FROM lyric_reports WHERE submission_id=?").bind(payload.submissionId).first<{ id: string }>();
+      const input = await body(request);
+      const submissionId = text(input.submissionId, 36);
+      if (!uuid.test(submissionId)) throw new HttpError(400, "Invalid submission ID");
+      const previous = await db.prepare("SELECT id FROM lyric_reports WHERE submission_id=?").bind(submissionId).first<{ id: string }>();
       if (previous) return json({ id: previous.id }, 200, headers);
       await rateLimit(db, request, "report");
+      await rateLimit(db, request, "report-global", 60);
+      const payload = reportPayload(input);
+      const budget = await db.prepare(`INSERT INTO diagnostic_daily_budget(day,count) VALUES(?,1)
+        ON CONFLICT(day) DO UPDATE SET count=count+1 WHERE count<500 RETURNING count`)
+        .bind("reports:" + new Date().toISOString().slice(0, 10)).first<{ count: number }>();
+      if (!budget) throw new HttpError(429, "Daily report capacity reached; retry tomorrow");
       const { original, displayed, ...data } = payload;
       const id = crypto.randomUUID();
       const diagnostics = payload.requestId ? await loadDiagnostics(db, payload.requestId) : null;
@@ -239,11 +247,11 @@ export async function feedbackResponse(request: Request, env: FeedbackEnv): Prom
     if (url.pathname === "/admin/api/login" && request.method === "POST") {
       await ingress(request, env.LOGIN_INGRESS_LIMITER);
       await rateLimit(db, request, "login");
-      await rateLimit(db, request, "login-global", 60);
       const passwordInput = (await body(request, 4096)).password;
       text(passwordInput, 1024);
       const password = passwordInput as string;
       if (!await equals(password, env.ADMIN_PASSWORD)) throw new HttpError(401, "Incorrect password");
+      await rateLimit(db, request, "login-global", 60);
       const id = crypto.randomUUID();
       const expires = Date.now() + 12 * 3600_000;
       await db.prepare("INSERT INTO admin_sessions(id,expires) VALUES(?,?)").bind(id, expires).run();

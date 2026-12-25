@@ -55,13 +55,13 @@ export function getTrackIsrc(information: TrackInformation): string | undefined 
 	return undefined
 }
 
-/** Stop this caller waiting without cancelling metadata needed by another consumer. */
+/** null means the track has no code. An unavailable lookup cannot confirm a lyrics miss. */
 export async function resolveTrackIsrc(
 	load: (songId: string) => Promise<TrackInformation>, songId: string, parent: AbortSignal, timeoutMs = 1500
-): Promise<string | undefined> {
+): Promise<string | null | undefined> {
 	const scope = CreateAbortScope(timeoutMs, parent)
 	try {
-		return getTrackIsrc(await Abortable(scope.Signal, () => load(songId)))
+		return getTrackIsrc(await Abortable(scope.Signal, () => load(songId))) ?? null
 	} catch {
 		parent.throwIfAborted()
 		return undefined

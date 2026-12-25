@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
+import { isReleaseFile } from './ReleaseFiles.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const directory = join(root, 'Extension/Builds/Release');
@@ -26,7 +27,7 @@ const descriptor = JSON.parse(await readFile(join(directory, 'latest.json'), 'ut
 const digest = bytes => createHash('sha256').update(bytes).digest('hex');
 const files = [descriptor, descriptor.fullscreen, ...Object.values(descriptor.fullscreen?.assets ?? {})].filter(Boolean);
 for (const item of files) {
-  if (!/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid release descriptor');
+  if (!isReleaseFile(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid release descriptor');
   if (digest(await readFile(join(directory, item.file))) !== item.sha256) throw Error(`Invalid build ${item.file}`);
 }
 await mkdir(state, { recursive: true });
@@ -37,7 +38,7 @@ if (!live.ok) throw Error(`Cannot read current publication (${live.status})`);
 const previous = await live.json();
 if (!/^[a-f0-9]{64}$/.test(previous.sha256)) throw Error('Invalid previous publication');
 for (const item of [previous, previous.fullscreen, ...Object.values(previous.fullscreen?.assets ?? {})].filter(Boolean)) {
-  if (!/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
+  if (!isReleaseFile(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
   const local = join(directory,item.file);
   if (!existsSync(local)) {
     const response=await fetch(new URL(item.file, releaseBase),{signal:AbortSignal.timeout(60000)});
@@ -50,9 +51,10 @@ for (const item of [previous, previous.fullscreen, ...Object.values(previous.ful
 await writeFile(join(state, 'previous.json'), JSON.stringify(previous, null, 2) + '\n');
 
 // New server/assets first, but keep the user-visible pointer at the known-good build.
-const loaderResult = spawnSync('git',['show','HEAD:Extension/Builds/Release/beautiful-lyrics-reborn.mjs'],{cwd:root});
-if (loaderResult.status !== 0) throw Error('Cannot preserve stable loader');
-const previousLoader = loaderResult.stdout;
+const loaderResponse = await fetch(new URL('beautiful-lyrics-reborn.mjs', releaseBase), { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+if (!loaderResponse.ok) throw Error('Cannot preserve live stable loader');
+const previousLoader = Buffer.from(await loaderResponse.arrayBuffer());
+if (!previousLoader.toString('utf8').includes(`await startReleaseLoader(${JSON.stringify(previous)});`)) throw Error('Live loader and pointer disagree; retry after publication finishes');
 await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);
 await writeFile(join(directory, 'latest.json'), JSON.stringify(previous, null, 2) + '\n');
 try {
@@ -81,10 +83,10 @@ await writeFile(join(worktree,'.gitattributes'),'Extension/Builds/Release/* -tex
 // while Git history retains every published immutable version.
 const stagedNames = new Set(await readdir(directory));
 for (const name of await readdir(target)) {
-  if (/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(name) && !stagedNames.has(name)) await unlink(join(target,name));
+  if (isReleaseFile(name) && !stagedNames.has(name)) await unlink(join(target,name));
 }
 for (const name of await readdir(directory)) {
-  if (/^beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(name)) await cp(join(directory,name),join(target,name));
+  if (isReleaseFile(name)) await cp(join(directory,name),join(target,name));
 }
 const commitRelease = message => {
   command('git', ['add', path, '.gitattributes'], worktree);
@@ -96,18 +98,19 @@ commitRelease(`build: stage immutable assets ${descriptor.sha256.slice(0,16)}`);
 command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs','--assets-only','--cdn-only','--expected',join(state,'next.json')]);
 // Atomically switch the assets and pointer together in one Worker deployment.
 try {
- command(process.execPath, ['Server/Tasks/Deploy.mjs']);
- command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', verificationOrigin]);
+ command(process.execPath, ['Server/Tasks/Deploy.mjs', '--skip-migrations']);
+ command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs']);
 } catch (error) {
  await writeFile(join(directory,'latest.json'),JSON.stringify(previous,null,2)+'\n');
  await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);
- try { command(process.execPath,['Server/Tasks/Deploy.mjs']); }
+ try { command(process.execPath,['Server/Tasks/Deploy.mjs','--skip-migrations']); }
  finally { await writeFile(join(directory,'latest.json'),JSON.stringify(descriptor,null,2)+'\n');await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),nextLoader); }
  throw error;
 }
 await cp(join(directory,'latest.json'),join(target,'latest.json'));
 await writeFile(join(target,'beautiful-lyrics-reborn.mjs'),nextLoader);
 commitRelease(`build: publish ${descriptor.version}`);
+command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', '--cdn-only']);
 // Main keeps the stable Marketplace entry; old hashed files remain for old loaders.
 command('git',['add',`${path}/beautiful-lyrics-reborn.mjs`,`${path}/latest.json`]);
 if (spawnSync('git',['diff','--cached','--quiet'],{cwd:root}).status !== 0) {

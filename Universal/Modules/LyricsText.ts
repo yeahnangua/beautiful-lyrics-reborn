@@ -1,5 +1,6 @@
 export const lyricsText = {
   en: {
+    fullscreenLoading: "Loading fullscreen components…", fullscreenFailed: "Fullscreen could not load. Please retry.", retry: "Retry", close: "Close",
     feedback: "Report lyrics problem", retryLyrics: "Retry lyrics", missing: "No lyrics available",
     hint: "All fields are optional. The song, lyrics and source will be attached to your report.",
     category: "Problem type", other: "Other / unspecified", lyrics: "Incorrect lyrics", timing: "Timing out of sync",
@@ -10,6 +11,7 @@ export const lyricsText = {
     failed: "Could not send the report. Please retry.", rateLimited: "Too many requests. Try again in a minute.",
   },
   zh: {
+    fullscreenLoading: "正在加载全屏组件…", fullscreenFailed: "全屏组件加载失败，请重试。", retry: "重试", close: "关闭",
     feedback: "反馈歌词问题", retryLyrics: "重新加载歌词", missing: "暂无歌词",
     hint: "所有字段均为选填。反馈会附上当前歌曲、歌词和来源。",
     category: "问题类型", other: "其他 / 未指定", lyrics: "歌词错误", timing: "时间轴不同步",

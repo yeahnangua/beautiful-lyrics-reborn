@@ -25,10 +25,12 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
     return release;
   };
   const latest = async () => {
-    for (const url of [pointer, `${domestic}latest.json`, `${cdn}latest.json`, "https://lyrics.txw.qzz.io/extension/latest.json"]) {
-      try { return await readPointer(url); } catch { /* Try the next independent route. */ }
-    }
-    throw Error("No update pointer available");
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+    try {
+      return await Promise.any([pointer, `${domestic}latest.json`, `${cdn}latest.json`, "https://lyrics.txw.qzz.io/extension/latest.json"]
+        .map(url => readPointer(url, { signal })));
+    } finally { controller.abort(); }
   };
   const downloadFrom = async (origin, release, controller = new AbortController()) => {
     const { signal } = controller;
@@ -74,7 +76,7 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
         const bytes = await bounded(() => cached.arrayBuffer());
         const digest = await bounded(() => runtime.crypto.subtle.digest("SHA-256", bytes));
         if (Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("") === release.sha256) return bytes;
-        await cache.delete(key);
+        await bounded(() => cache.delete(key));
       }
     } catch { /* Storage is optional. */ }
     const remember = async bytes => {
@@ -82,7 +84,7 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
         if (!cache) return bytes;
         await bounded(() => cache?.put(key, new Response(bytes, {headers:{"Content-Type":"text/javascript"}})));
         const keys = await bounded(() => cache?.keys());
-        for (const old of (keys ?? []).filter(item => item.url !== key).slice(0, Math.max(0,(keys?.length ?? 0)-3))) await cache.delete(old);
+        for (const old of (keys ?? []).filter(item => item.url !== key).slice(0, Math.max(0,(keys?.length ?? 0)-3))) await bounded(() => cache.delete(old));
       } catch { /* Keep this session usable. */ }
       return bytes;
     };
@@ -131,8 +133,8 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
     try { runtime.localStorage.setItem(storageKey, JSON.stringify(selected)); } catch { /* Storage may be unavailable. */ }
     runtime.console.info(`[Beautiful Lyrics Reborn] ${selected.version} (${selected.sha256.slice(0, 16)})`);
     let checking = false, updateNoticeShown = false, updateNoticeDismissed = false;
-    runtime.setInterval(async () => {
-      if (checking) return;
+    const poll = runtime.setInterval(async () => {
+      if (checking || updateNoticeShown || updateNoticeDismissed) return;
       checking = true;
       try {
         const release = await latest();
@@ -155,6 +157,7 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
             }, "×"));
           noticeKey = snackbar.enqueueSnackbar(notice, { persist: true });
           updateNoticeShown = true;
+          (runtime.clearInterval ?? globalThis.clearInterval)(poll);
         }
       } catch { /* Keep the active version when the update service is unavailable. */ }
       finally { checking = false; }

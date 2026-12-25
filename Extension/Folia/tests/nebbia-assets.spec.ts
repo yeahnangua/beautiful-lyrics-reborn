@@ -1,5 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
+import { serveAssets } from './renderer-assets';
+test.beforeEach(serveAssets);
 const descriptor=JSON.parse(readFileSync(new URL('../dist/auxiliary.json',import.meta.url),'utf8')).nebbia;
 const bytes=readFileSync(new URL('../dist/'+descriptor.file,import.meta.url));
 const cappella = JSON.parse(readFileSync(new URL('../dist/auxiliary.json',import.meta.url),'utf8')).cappella;

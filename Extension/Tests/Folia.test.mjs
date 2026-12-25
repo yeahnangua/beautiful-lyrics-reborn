@@ -100,3 +100,12 @@ test('Folia consumes the Worker attribution as its final timed lyric', () => {
   assert.equal(activeLineIndex(result.lines,265.35),1);
   assert.equal(activeLineIndex(result.lines,265.437),-1);
 });
+
+test('Spotify bars produce downbeat events and survive cached analysis reuse', async () => {
+  const audio = new TrackAnalysis(async () => ({ ...analysis, bars: [{ start: 0, duration: 4, confidence: 1 }, { start: -1, duration: 4, confidence: 1 }] }));
+  await audio.setSong('spotify:track:bars');
+  assert.deepEqual(audio.beats(), [{ t: 0, kind: 'downbeat' }, { t: 2, kind: 'beat' }]);
+  await audio.setSong('spotify:track:bars');
+  assert.equal(audio.beats()[0].kind, 'downbeat');
+  audio.destroy();
+});

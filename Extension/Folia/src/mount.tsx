@@ -6,12 +6,13 @@ import { App } from './App';
 import { FoliaModel } from './model';
 import { makeI18n } from './i18n';
 import css from './styles.css?inline';
+import geometricCss from '../vendor/src/components/visualizer/backgrounds/common/GeometricBackground.css?inline';
 import type { FoliaActions, FoliaHandle, PlayerSnapshot } from './contracts';
 
 // A single self-contained mount; this module never injects styles into Spotify's document.
 export function mountFolia(host: HTMLElement, player: PlayerSnapshot, actions: FoliaActions, language = navigator.language): FoliaHandle {
   const shadow = host.attachShadow({ mode: 'open' });
-  const style = document.createElement('style'); style.textContent = css;
+  const style = document.createElement('style'); style.textContent = css + '\n' + geometricCss;
   const container = document.createElement('div'); container.id = 'folia-root';
   shadow.append(style, container);
   const translator = makeI18n(language);

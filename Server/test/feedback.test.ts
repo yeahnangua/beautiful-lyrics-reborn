@@ -68,7 +68,7 @@ beforeAll(async () => {
 }, 20000);
 afterAll(async () => { await mf?.dispose(); });
 beforeEach(async () => {
-  env = { REPORT_INGRESS_LIMITER: { limit: async () => ({ success: true }) }, LOGIN_INGRESS_LIMITER: { limit: async () => ({ success: true }) }, ...auth.env, FEEDBACK_DB: db, ADMIN_PASSWORD: "test-password", ADMIN_SESSION_SECRET: "test-session-key-with-at-least-32-bytes" };
+  env = { LYRICS_POLICY_LIMITER: { limit: async () => ({ success: true }) }, REPORT_INGRESS_LIMITER: { limit: async () => ({ success: true }) }, LOGIN_INGRESS_LIMITER: { limit: async () => ({ success: true }) }, ...auth.env, FEEDBACK_DB: db, ADMIN_PASSWORD: "test-password", ADMIN_SESSION_SECRET: "test-session-key-with-at-least-32-bytes" };
   await db.exec("DELETE FROM lyric_origin_runs;");
   await db.batch(["source_block_history", "source_blocks", "lyric_reports", "lyric_requests", "rate_limits", "admin_sessions", "diagnostic_daily_budget"].map(table => db.prepare(`DELETE FROM ${table}`)));
 });
@@ -382,7 +382,7 @@ describe("feedback with real local D1", () => {
     await Promise.all([cleanupFeedback(db, now), cleanupFeedback(db, now)]);
     expect((await db.prepare("SELECT count(*) AS n FROM lyric_requests WHERE created_at=?").bind(oldTime).first<{ n: number }>())?.n).toBe(5);
     expect((await db.prepare("SELECT count(*) AS n FROM lyric_origin_runs").first<{ n: number }>())?.n).toBe(5);
-    expect((await db.prepare("SELECT key FROM rate_limits").all()).results).toHaveLength(1);
+    expect((await db.prepare("SELECT key FROM rate_limits").all()).results).toHaveLength(2);
     await cleanupFeedback(db, now + 86400_000);
     expect(await loadDiagnostics(db, recent.id)).toEqual(recent);
     expect((await db.prepare("SELECT id FROM lyric_requests").all()).results).toEqual([{ id: recent.id }]);
@@ -401,6 +401,7 @@ describe("feedback with real local D1", () => {
       SELECT 'expired-'||n,?,'track','Song','Artist','netease','success','{}' FROM ord`)
       .bind(new Date(Date.now() - 15 * 86400_000).toISOString()).run();
     const batch = vi.fn(db.batch.bind(db)).mockImplementationOnce(db.batch.bind(db))
+      .mockImplementationOnce(db.batch.bind(db))
       .mockRejectedValueOnce(new Error("database unavailable"));
     const interrupted = { prepare: db.prepare.bind(db), batch } as unknown as D1Database;
     await expect(cleanupFeedback(interrupted)).rejects.toThrow("database unavailable");

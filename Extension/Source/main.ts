@@ -24,49 +24,18 @@ import "./LyricViews/mod.ts"
 import { CreateElement } from "./LyricViews/Shared.ts"
 
 const Load = async () => {
-	{
-		const fontPromises: Promise<FontFaceSet>[] = []
-		const fonts = [
-			new FontFace(
-				"BeautifulLyrics",
-				"url(https://raw.githubusercontent.com/quuuut/ttmlrender/320a5416284a0b02fd6024b9f88bfd47c228dec8/fonts/LyricsRegular.woff2)",
-				{
-					weight: "400",
-					style: "normal"
-				}
-			),
-			new FontFace(
-				"BeautifulLyrics",
-				"url(https://raw.githubusercontent.com/quuuut/ttmlrender/320a5416284a0b02fd6024b9f88bfd47c228dec8/fonts/LyricsMedium.woff2)",
-				{
-					weight: "500",
-					style: "normal"
-				}
-			),
-			new FontFace(
-				"BeautifulLyrics",
-				"url(https://raw.githubusercontent.com/quuuut/ttmlrender/320a5416284a0b02fd6024b9f88bfd47c228dec8/fonts/LyricsSemibold.woff2)",
-				{
-					weight: "600",
-					style: "normal"
-				}
-			),
-			new FontFace(
-				"BeautifulLyrics",
-				"url(https://raw.githubusercontent.com/quuuut/ttmlrender/320a5416284a0b02fd6024b9f88bfd47c228dec8/fonts/LyricsBold.woff2)",
-				{
-					weight: "700",
-					style: "normal"
-				}
-			)
-		]
-		for (const font of fonts) {
-			fontPromises.push(
-				font.load().then(font => document.fonts.add(font))
-			)
-		}
-			void Promise.allSettled(fontPromises).then(() => globalThis.dispatchEvent(new Event("resize")))
-	}
+	const fontRevision = "320a5416284a0b02fd6024b9f88bfd47c228dec8"
+	const weights = { 400: "Regular", 500: "Medium", 600: "Semibold", 700: "Bold" }
+	const fontPromises = Object.entries(weights).map(async ([weight, variant]) => {
+		const file = `fonts/Lyrics${variant}.woff2`
+		const source = [
+			`url(https://cdn.jsdelivr.net/gh/quuuut/ttmlrender@${fontRevision}/${file})`,
+			`url(https://raw.githubusercontent.com/quuuut/ttmlrender/${fontRevision}/${file})`
+		].join(", ")
+		const font = new FontFace("BeautifulLyrics", source, { weight })
+		document.fonts.add(await font.load())
+	})
+	void Promise.allSettled(fontPromises).then(() => globalThis.dispatchEvent(new Event("resize")))
 
 	await OnSpotifyReady
 

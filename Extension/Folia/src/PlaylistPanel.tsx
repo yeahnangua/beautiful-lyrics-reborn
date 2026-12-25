@@ -28,7 +28,7 @@ export function PlaylistPanel({ actions, trackKey, close }: { actions: FoliaActi
     return () => { alive = false; clearTimeout(timer); };
   }, [actions, folder, filter, revision]);
   useEffect(() => { setCreation(null); setName(''); }, [folder]);
-  return <aside className="folia-panel" role="dialog" aria-label={t('playlist')}>
+  return <aside className="folia-panel" role="dialog" aria-label={t('playlist')} dir="ltr">
     <div className="folia-panel-header"><h2>{t('playlist')}</h2><button aria-label={t('close')} onClick={close}><X size={20} /></button></div>
     <nav className="folia-breadcrumb">{path.map((branch, i) => <button key={branch.uri} onClick={() => { setPath(path.slice(0, i + 1)); setFilter(''); }}>{branch.name}</button>)}</nav>
     <input type="search" aria-label={t('search')} placeholder={t('search')} value={filter} onChange={event => setFilter(event.target.value)} />

@@ -1,5 +1,5 @@
 // Adapted from qrc-decoder 1.0.2 (MIT). Bounded streaming decompression.
-import { deflate, Inflate } from "pako";
+import { Inflate } from "pako";
 //#region src/constants.ts
 /**
 * @internal
@@ -1003,7 +1003,6 @@ function generatePermutationTables() {
 		INV_IP_RIGHT_TABLE[idx] = Number(permuted & 4294967295n);
 	}
 }
-generatePermutationTables();
 /**
 * 计算 DES S-盒的查找索引。
 * @param a 一个包含6位数据的 u8
@@ -1035,7 +1034,6 @@ function generateSpTables() {
 		SP_TABLE[sBoxIdx << 6 | sBoxInput] = applyQqPboxPermutation(prePBoxVal);
 	}
 }
-generateSpTables();
 const EBOX_HIGH_TABLE = new Int32Array(1024);
 const EBOX_LOW_TABLE = new Int32Array(1024);
 function generateEBoxTables() {
@@ -1053,7 +1051,6 @@ function generateEBoxTables() {
 		}
 	}
 }
-generateEBoxTables();
 /**
 * DES 的 F 函数。
 */
@@ -1126,20 +1123,13 @@ function hexToUint8Array(hex) {
 	for (let i = 0; i < hex.length; i += 2) bytes[i / 2] = parseInt(hex.substring(i, i + 2), 16);
 	return bytes;
 }
-/**
-* 将 Uint8Array 转换为十六进制字符串。
-*/
-function uint8ArrayToHex(bytes) {
-	if (typeof Buffer !== "undefined") return Buffer.from(bytes).toString("hex");
-	return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");
-}
 //#endregion
 //#region src/qrc_codec.ts
 /**
 * @module qrc-codec
 * @description
 * 此模块是加密与解密 QRC 歌词的核心。
-* 提供了两个主要的公共函数：`decryptQrc` 和 `encryptQrc`。
+* 仅公开歌词解密；查找表和密钥在首次解密时初始化。
 *
 * 非标准 3DES 算法实现由 `custom_des` 模块提供。
 */
@@ -1148,55 +1138,35 @@ const DES_BLOCK_SIZE = 8;
 * 非标准 3DES 编解码器
 */
 var QqMusicCodec = class {
-	encryptSchedule;
 	decryptSchedule;
+	temp1 = new Uint8Array(8);
+	temp2 = new Uint8Array(8);
 	constructor() {
 		this.decryptSchedule = [
 			keySchedule(KEY_3, Mode.Decrypt),
 			keySchedule(KEY_2, Mode.Encrypt),
 			keySchedule(KEY_1, Mode.Decrypt)
 		];
-		this.encryptSchedule = [
-			keySchedule(KEY_1, Mode.Encrypt),
-			keySchedule(KEY_2, Mode.Decrypt),
-			keySchedule(KEY_3, Mode.Encrypt)
-		];
 	}
 	/**
 	* 解密一个8字节的数据块。
 	*/
 	decryptBlock(input, output) {
-		const temp1 = new Uint8Array(8);
-		const temp2 = new Uint8Array(8);
+		const { temp1, temp2 } = this;
 		desCrypt(input, temp1, this.decryptSchedule[0]);
 		desCrypt(temp1, temp2, this.decryptSchedule[1]);
 		desCrypt(temp2, output, this.decryptSchedule[2]);
 	}
-	/**
-	* 加密一个8字节的数据块。
-	*/
-	encryptBlock(input, output) {
-		const temp1 = new Uint8Array(8);
-		const temp2 = new Uint8Array(8);
-		desCrypt(input, temp1, this.encryptSchedule[0]);
-		desCrypt(temp1, temp2, this.encryptSchedule[1]);
-		desCrypt(temp2, output, this.encryptSchedule[2]);
-	}
 };
-const CODEC = new QqMusicCodec();
-/**
-* 使用零字节对数据进行填充。
-*
-* QQ音乐使用的填充方案是零填充。
-* @param data 需要填充的字节数据
-* @param blockSize 块大小，对于DES来说是8
-*/
-function zeroPad(data, blockSize) {
-	const paddingLen = (blockSize - data.length % blockSize) % blockSize;
-	if (paddingLen === 0) return data;
-	const paddedData = new Uint8Array(data.length + paddingLen);
-	paddedData.set(data, 0);
-	return paddedData;
+let codec;
+function getCodec() {
+	if (!codec) {
+		generatePermutationTables();
+		generateSpTables();
+		generateEBoxTables();
+		codec = new QqMusicCodec();
+	}
+	return codec;
 }
 /**
 * 使用 Zlib 解压缩字节数据。
@@ -1223,29 +1193,14 @@ function decryptQrc(encryptedHexString) {
 	if (encryptedHexString.length > 2097152 || !/^[a-f0-9]+$/i.test(encryptedHexString)) throw Error("Invalid QRC input");
  const encryptedBytes = hexToUint8Array(encryptedHexString);
 	if (encryptedBytes.length % DES_BLOCK_SIZE !== 0) throw new Error(`加密数据长度不是${DES_BLOCK_SIZE}的倍数`);
+	const codec = getCodec();
 	const decryptedData = new Uint8Array(encryptedBytes.length);
 	for (let i = 0; i < encryptedBytes.length; i += DES_BLOCK_SIZE) {
 		const chunk = encryptedBytes.subarray(i, i + DES_BLOCK_SIZE);
 		const outChunk = decryptedData.subarray(i, i + DES_BLOCK_SIZE);
-		CODEC.decryptBlock(chunk, outChunk);
+		codec.decryptBlock(chunk, outChunk);
 	}
 	const decompressedBytes = decompress(decryptedData);
 	return new TextDecoder("utf-8").decode(decompressedBytes);
 }
-/**
-* 对明文执行加密操作。
-* @param plaintext 明文字符串
-* @returns 十六进制格式的字符串，代表被加密的歌词数据
-*/
-function encryptQrc(plaintext) {
-	const paddedData = zeroPad(deflate(new TextEncoder().encode(plaintext)), DES_BLOCK_SIZE);
-	const encryptedData = new Uint8Array(paddedData.length);
-	for (let i = 0; i < paddedData.length; i += DES_BLOCK_SIZE) {
-		const chunk = paddedData.subarray(i, i + DES_BLOCK_SIZE);
-		const outChunk = encryptedData.subarray(i, i + DES_BLOCK_SIZE);
-		CODEC.encryptBlock(chunk, outChunk);
-	}
-	return uint8ArrayToHex(encryptedData);
-}
-//#endregion
-export { decryptQrc, encryptQrc };
+export { decryptQrc };

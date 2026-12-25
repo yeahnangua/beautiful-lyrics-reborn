@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { assets, serveAssets } from './renderer-assets';
 
 const bytes = readFileSync(new URL('../dist/folia.mjs', import.meta.url));
 const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -14,6 +15,61 @@ async function prepare(page: Page) {
 }
 const open = (page: Page) => page.evaluate(() => (window as any).testFolia.open());
 const close = (page: Page) => page.evaluate(() => (window as any).testFolia.destroy());
+
+test('verified renderer modules load on demand and survive mode switches and reloads', async ({ page }) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({ width: 800, height: 600 });
+  await serveAssets({ page });
+  await page.route(asset, route => route.fulfill({ contentType: 'text/javascript', body: bytes }));
+  const requests: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('-renderer.')) requests.push(new URL(request.url()).pathname.split('/').at(-1)!);
+  });
+  await prepare(page);
+  await open(page);
+  await page.getByRole('button', { name: 'Visual settings', exact: true }).click();
+  const mode = page.getByLabel('Lyrics mode', { exact: true });
+  await expect(mode).toHaveValue('classic');
+  expect(requests).toEqual([]);
+  await mode.selectOption('diorama');
+  await expect(page.locator('[data-visualizer-style="diorama"] canvas').first()).toBeVisible({ timeout: 15000 });
+  expect(requests).toEqual([assets.three.file]);
+  await mode.selectOption('metaphor');
+  await expect(page.locator('[data-visualizer-style="metaphor"] canvas').first()).toBeVisible({ timeout: 15000 });
+  expect(requests).toEqual([assets.three.file]);
+  await mode.selectOption('hanabi');
+  await expect(page.locator('[data-visualizer-style="hanabi"] canvas').first()).toBeVisible({ timeout: 30000 });
+  expect(requests).toEqual([assets.three.file, assets.pixi.file, assets.icons.file]);
+  await close(page);
+  await page.reload();
+  await expect.poll(() => page.evaluate(() => !!(window as any).testFolia)).toBe(true);
+  expect(await open(page)).toBe('cache');
+  await expect(page.locator('[data-visualizer-style="hanabi"] canvas').first()).toBeVisible({ timeout: 15000 });
+  expect(requests).toHaveLength(3);
+});
+
+test('a failed renderer falls back to Still and can retry the same mode after the network recovers', async ({ page }) => {
+  await serveAssets({ page });
+  let requests = 0;
+  await page.route('**/' + assets.three.file, async route => {
+    requests++;
+    if (requests > 4) return route.fallback();
+    await route.fulfill({ body: 'globalThis.corruptRenderer = true', headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Visual settings', exact: true }).click();
+  const mode = page.getByLabel('Lyrics mode', { exact: true });
+  await mode.selectOption('diorama');
+  await expect(page.locator('.folia-app')).toHaveAttribute('data-mode', 'still');
+  await expect(page.getByRole('alert')).toBeVisible();
+  expect(requests).toBe(3);
+  await mode.selectOption('classic');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await mode.selectOption('diorama');
+  await expect(page.locator('[data-visualizer-style="diorama"] canvas').first()).toBeVisible({ timeout: 15000 });
+  expect(requests).toBe(5);
+  expect(await page.evaluate(() => 'corruptRenderer' in window)).toBe(false);
+});
 
 test('real runtime stays unloaded at startup, shares first download and reuses memory and verified browser cache', async ({ page }) => {
   let requests = 0;

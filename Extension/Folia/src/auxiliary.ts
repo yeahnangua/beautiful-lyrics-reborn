@@ -1,4 +1,4 @@
-type Asset = { file: string; sha256: string }
+export type Asset = { file: string; sha256: string }
 
 const releaseOrigins = [
   'https://lyrics.txw.qzz.io/Release/',
@@ -26,37 +26,40 @@ async function verifiedText(response: Response, asset: Asset): Promise<string> {
   return new TextDecoder().decode(bytes);
 }
 
+export async function loadVerifiedAsset(asset: Asset, name: string): Promise<string> {
+  const key = releaseOrigins[0] + asset.file;
+  let cache: Cache | undefined;
+  try {
+    cache = await bounded(() => caches.open(name === 'nebbia' ? 'BeautifulLyrics/Auxiliary/v1' : 'BeautifulLyrics/Auxiliary/v1/' + name));
+    const cached = await bounded(() => cache!.match(key));
+    if (cached) {
+      try { return await bounded(() => verifiedText(cached, asset)); }
+      catch { await bounded(() => cache!.delete(key)); }
+    }
+  } catch { /* A restricted cache still allows a network load. */ }
+  for (const base of releaseOrigins) {
+    try {
+      const text = await verifiedText(await fetch(base + asset.file, { signal: AbortSignal.timeout(10_000) }), asset);
+      if (cache) {
+        const storage = cache;
+        try {
+          await bounded(() => storage.put(key, new Response(text)));
+          const old = (await bounded(() => storage.keys())).filter(entry => entry.url !== key).slice(0, -2);
+          for (const entry of old) await bounded(() => storage.delete(entry));
+        } catch { /* Cache quotas do not prevent rendering. */ }
+      }
+      return text;
+    } catch { /* Try the next independent mirror. */ }
+  }
+  throw Error('Unable to load fullscreen asset: ' + name);
+}
+
 export function createAuxiliaryLoader<T>(asset: Asset | undefined, inline: string | undefined, name: string) {
   let pending: Promise<T | null> | undefined;
   const load = async (): Promise<T | null> => {
     if (inline !== undefined) return JSON.parse(inline) as T;
     if (!asset) return null;
-    const key = releaseOrigins[0] + asset.file;
-    let cache: Cache | undefined;
-    try {
-      cache = await bounded(() => caches.open(name === 'nebbia' ? 'BeautifulLyrics/Auxiliary/v1' : 'BeautifulLyrics/Auxiliary/v1/' + name));
-      const cached = await bounded(() => cache!.match(key));
-      if (cached) {
-        try { return JSON.parse(await bounded(() => verifiedText(cached, asset))) as T; }
-        catch { await bounded(() => cache!.delete(key)); }
-      }
-    } catch { /* A restricted cache still allows a network load. */ }
-    for (const base of releaseOrigins) {
-      try {
-        const text = await verifiedText(await fetch(base + asset.file, { signal: AbortSignal.timeout(10_000) }), asset);
-        const data = JSON.parse(text) as T;
-        if (cache) {
-          const storage = cache;
-          try {
-            await bounded(() => storage.put(key, new Response(text)));
-            const old = (await bounded(() => storage.keys())).filter(entry => entry.url !== key).slice(0, -2);
-            for (const entry of old) await bounded(() => storage.delete(entry));
-          } catch { /* Cache quotas do not prevent rendering. */ }
-        }
-        return data;
-      } catch { /* Try the next independent mirror. */ }
-    }
-    return null;
+    return JSON.parse(await loadVerifiedAsset(asset, name)) as T;
   };
   return () => {
     pending ??= load().catch(() => null).then(value => {

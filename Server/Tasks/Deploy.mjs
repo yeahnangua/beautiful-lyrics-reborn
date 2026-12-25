@@ -12,7 +12,7 @@ const temporary = new URL(`../wrangler.databases.${process.pid}.toml`, import.me
 try {
   await writeFile(temporary, configured);
   for (const args of [
-    ['d1', 'migrations', 'apply', 'FEEDBACK_DB', '--remote'],
+    ...(process.argv.includes('--skip-migrations') ? [] : [['d1', 'migrations', 'apply', 'FEEDBACK_DB', '--remote']]),
     ['deploy']
   ]) {
     const result = spawnSync(process.execPath, [wranglerBin, ...args, '--config', fileURLToPath(temporary)], { cwd: directory, stdio: 'inherit', env: process.env });

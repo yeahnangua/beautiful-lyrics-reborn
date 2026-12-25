@@ -193,21 +193,6 @@ OnSpotifyReady
 				return
 			}
 
-			// Immediately add our class to the top container
-			const backgroundMaid = nowPlayingViewMaid.Give(new Maid())
-			let backgroundApplied = false
-			const CheckDynamicBackground = () => {
-				if (SpotifyHistory.location.pathname === "/BeautifulLyrics/Fullscreen") {
-					backgroundMaid.CleanUp()
-					backgroundApplied = false
-				} else if (backgroundApplied === false) {
-					backgroundApplied = true
-					ApplyDynamicBackground(contentsContainer!, backgroundMaid)
-				}
-			}
-			CheckDynamicBackground()
-			nowPlayingViewMaid.Give(SpotifyHistory.listen(CheckDynamicBackground))
-
 			// Now we can monitor for Spotifys lyrics card (and hide it)
 			const cardContainer = cardAnchor.parentElement!
 			const CheckForLyricsCard = () => {
@@ -261,6 +246,20 @@ OnSpotifyReady
 			if (contentsContainer === undefined) {
 				return
 			}
+				// Keep the GPU resources for the lifetime of this DOM container.
+				const backgroundMaid = contentsContainerMaid.Give(new Maid())
+				let backgroundApplied = false
+				const CheckDynamicBackground = () => {
+					if (SpotifyHistory.location.pathname === "/BeautifulLyrics/Fullscreen") {
+						backgroundMaid.CleanUp()
+						backgroundApplied = false
+					} else if (!backgroundApplied) {
+						backgroundApplied = true
+						ApplyDynamicBackground(contentsContainer!, backgroundMaid)
+					}
+				}
+				CheckDynamicBackground()
+				contentsContainerMaid.Give(SpotifyHistory.listen(CheckDynamicBackground))
 
 			// Check if there's anything we can do immediately
 			CheckForNowPlaying()

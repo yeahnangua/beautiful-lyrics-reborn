@@ -2,7 +2,6 @@ import { Abortable, CreateAbortScope } from "../../Universal/Modules/Async";
 import { cacheTtlMs, emptyLyricsTtlMs, isCacheableLyrics, lyricsCacheVersion, originBudgetMs, readOriginRequest, stripRequestFields, type OriginEnvelope } from "./cache";
 import { hashLyrics, logLyricsQuery } from "./diagnostics";
 import { recordProviderMetrics, type MetricsEnv } from "./metrics";
-import { setSpicyLyricsApiKey } from "./providers/spicylyrics";
 import { isSourceBlocked } from "./source-policy";
 import type { LyricsService } from "./service";
 import type { BeautifulLyrics, RequestDiagnostics } from "./types";
@@ -41,9 +40,9 @@ export function createLyricsOrigin(service: LyricsService) {
     let lyrics: BeautifulLyrics | undefined;
     let failed = false;
     try {
-      setSpicyLyricsApiKey(env.SPICY_LYRICS_KEY);
       lyrics = await Abortable(scope.Signal, () => service.getLyrics(input.trackId, input.accessToken, input.metadata,
-        input.clientContext, { signal: scope.Signal, deadline: scope.Deadline, diagnostics: record, sourceBlocks: input.sourceBlocks }));
+        input.clientContext, { signal: scope.Signal, deadline: scope.Deadline, diagnostics: record, sourceBlocks: input.sourceBlocks,
+          ...(env.SPICY_LYRICS_KEY ? { spicyLyricsKey: env.SPICY_LYRICS_KEY } : {}) }));
       scope.Signal.throwIfAborted();
       if (lyrics) {
         lyrics = stripRequestFields(lyrics);

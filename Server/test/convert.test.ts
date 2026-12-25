@@ -729,3 +729,11 @@ describe("duplicate LRC timestamps", () => {
     expect(convertLrcToLineLyrics("[00:10]Last", duration)?.EndTime).toBe(15);
   });
 });
+
+it('parses padded TTML timestamps without discarding fractional precision', async () => {
+  const { parseTtmlTime } = await import('../src/convert/ttml');
+  expect(parseTtmlTime(' 01:02.1234 ')).toBeCloseTo(62.1234, 6);
+  expect(parseTtmlTime(' 01:02:03.123456 ')).toBeCloseTo(3723.123456, 6);
+  expect(parseTtmlTime(' 1.25s ')).toBe(1.25);
+  expect(parseTtmlTime('   ')).toBeUndefined();
+});

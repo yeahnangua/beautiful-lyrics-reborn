@@ -49,7 +49,7 @@ class AuthError extends Error {
 
 function bearer(request: Request): string {
   const header = request.headers.get("Authorization");
-  const match = header && header.length <= 8192 ? /^Bearer ([^\s]+)$/i.exec(header) : null;
+  const match = header && header.length <= 8192 ? /^Bearer ([A-Za-z0-9._~+\/-]+=*)$/i.exec(header) : null;
   if (!match) throw new AuthError(401, "missing_spotify_token");
   return match[1]!;
 }
@@ -203,8 +203,8 @@ export function createLyricsAuth(fetchImpl: typeof fetch = PluginFetch, now = Da
         const token = request.headers.get(LyricsSessionHeader);
         if (!token) throw new AuthError(401, "invalid_session");
         const key = await configured(env);
-        const claims = await verifySession(token, key, accessToken, now());
         if (!(await env.LYRICS_IP_LIMITER!.limit({ key: await ipKey(request) })).success) throw new AuthError(429, "rate_limited", 60);
+        const claims = await verifySession(token, key, accessToken, now());
         if (!(await env.LYRICS_TOKEN_LIMITER!.limit({ key: claims.spotify })).success) throw new AuthError(429, "rate_limited", 60);
         recordAuth(env, "lyrics", "success", 200, now() - started);
         return { accessToken };

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSpicyLyricsProvider, setSpicyLyricsApiKey } from "../src/providers/spicylyrics";
+import { describe, expect, it, vi } from "vitest";
+import { createSpicyLyricsProvider } from "../src/providers/spicylyrics";
 import type { TrackMetadata } from "../src/types";
 
 const track: TrackMetadata = { id: "1QV6tiMFM6fSOKOGLMHYYg", name: "Song", artists: ["Artist"] };
@@ -39,7 +39,6 @@ const syllableBody = {
   }]
 };
 
-afterEach(() => setSpicyLyricsApiKey(undefined));
 
 const expectedAttribution = {
   provider: "spicylyrics" as const,
@@ -55,14 +54,12 @@ describe("Spicy Lyrics provider", () => {
   });
 
   it("skips the request when the track has no Spotify ID", async () => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn();
     expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics({ id: "", name: "Song", artists: [] })).toBeUndefined();
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("requests the track by Spotify ID with a bearer key and rebuilds a clean syllable body", async () => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input));
       expect(url.origin).toBe("https://api.spicylyrics.org");
@@ -70,7 +67,7 @@ describe("Spicy Lyrics provider", () => {
       expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer sl_sk_test");
       return json(envelope(syllableBody));
     });
-    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track);
+    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" });
     expect(lyrics).toMatchObject({
       Type: "Syllable",
       StartTime: 1,
@@ -99,18 +96,16 @@ describe("Spicy Lyrics provider", () => {
   });
 
   it("includes apple_music or spotify attribution without community links", async () => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn().mockResolvedValue(json(envelope({
       Type: "Line",
       Content: [{ Type: "Vocal", Text: "Line", StartTime: 1, EndTime: 2, OppositeAligned: false }],
       source: "apple_music"
     })));
-    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track);
+    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" });
     expect(lyrics?.Attribution).toEqual({ provider: "spicylyrics", source: "apple_music" });
   });
 
   it("converts a line-level body with attribution", async () => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn().mockResolvedValue(json(envelope({
       Type: "Line",
       Content: [
@@ -120,7 +115,7 @@ describe("Spicy Lyrics provider", () => {
       source: "spicy_lyrics",
       UploadAttribution: { Uploader: { id: "10", username: "author", url: "https://spicylyrics.org/uid/10" } }
     })));
-    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track);
+    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" });
     expect(lyrics).toEqual({
       Type: "Line",
       StartTime: 1,
@@ -139,14 +134,13 @@ describe("Spicy Lyrics provider", () => {
   });
 
   it("converts a static body with attribution", async () => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn().mockResolvedValue(json(envelope({
       Type: "Static",
       Lines: [{ Text: "One" }, { Text: "Two" }],
       source: "spicy_lyrics",
       UploadAttribution: { Uploader: { id: "5", username: "user5", url: "https://spicylyrics.org/uid/5" } }
     })));
-    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track);
+    const lyrics = await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" });
     expect(lyrics).toEqual({
       Type: "Static",
       Lines: [{ Text: "One" }, { Text: "Two" }],
@@ -167,20 +161,18 @@ describe("Spicy Lyrics provider", () => {
     ["unknown type", json(envelope({ Type: "Unknown" }))],
     ["invalid JSON", new Response("not json", { status: 200 })]
   ])("returns undefined for %s", async (_label, response) => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn().mockResolvedValue(response);
-    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track)).toBeUndefined();
+    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" })).toBeUndefined();
   });
 
   it("drops malformed syllables instead of returning broken timing", async () => {
-    setSpicyLyricsApiKey("sl_sk_test");
     const fetchMock = vi.fn().mockResolvedValue(json(envelope({
       Type: "Syllable",
       Content: [
         { Type: "Vocal", Lead: { Syllables: [{ Text: "", StartTime: 1, EndTime: 2 }, { Text: "Bad", StartTime: 2, EndTime: 1 }] } }
       ]
     })));
-    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track)).toBeUndefined();
+    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" })).toBeUndefined();
   });
 });
 
@@ -189,16 +181,25 @@ describe("Spicy response validation", () => {
     { ...syllableBody, UploadAttribution: { Uploader: { id: "1", username: "up", url: "javascript:alert(1)" } } },
     { ...syllableBody, UploadAttribution: { ...syllableBody.UploadAttribution, Maker: { id: "2", username: "maker", url: "data:text/html,hi" } } }
   ])("rejects malformed envelopes or community credits", async body => {
-    setSpicyLyricsApiKey("test");
     const fetchMock = vi.fn().mockResolvedValue(json(body === null ? null : envelope(body)));
-    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track)).toBeUndefined();
+    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" })).toBeUndefined();
   });
   it("keeps the full timing span of overlapping lead and background vocals", async () => {
-    setSpicyLyricsApiKey("test");
     const body = structuredClone(syllableBody);
     body.Content[0]!.Background[0]!.EndTime = 8;
     body.Content[0]!.Background[0]!.Syllables[0]!.EndTime = 8;
     const fetchMock = vi.fn().mockResolvedValue(json(envelope(body)));
-    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track)).toMatchObject({ StartTime: 1, EndTime: 8 });
+    expect(await createSpicyLyricsProvider(fetchMock as typeof fetch).getLyrics(track, { spicyLyricsKey: "sl_sk_test" })).toMatchObject({ StartTime: 1, EndTime: 8 });
   });
+});
+
+it('keeps concurrent provider credentials request-local', async () => {
+  const keys: string[] = [];
+  const provider = createSpicyLyricsProvider(vi.fn(async (_input, init) => {
+    keys.push(new Headers(init?.headers).get('Authorization')!);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    return new Response(null, { status: 404 });
+  }) as typeof fetch);
+  await Promise.all([provider.getLyrics(track, { spicyLyricsKey: 'first' }), provider.getLyrics(track, { spicyLyricsKey: 'second' })]);
+  expect(keys.sort()).toEqual(['Bearer first', 'Bearer second']);
 });

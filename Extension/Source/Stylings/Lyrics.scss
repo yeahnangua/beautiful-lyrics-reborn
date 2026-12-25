@@ -161,9 +161,10 @@
 			calc(1cqw * var(--vocal-lyrics-scale)),
 			var(--maximum-lyrics-size));
 
-	will-change: transform, opacity;
 	contain: layout paint;
 }
+
+.Vocals.Active { will-change: transform, opacity; }
 
 .Lyrics .Vocals {
 	width: 95cqw;
@@ -275,11 +276,11 @@
 	-webkit-text-fill-color: transparent;
 	-webkit-background-clip: text;
 
-	will-change: text-shadow, background-image;
 }
 
 /* We only need the gradient when we've active */
 .Vocals.Active .Synced {
+	will-change: text-shadow, background-image;
 	background-image: linear-gradient(var(--gradient-angle),
 			rgba(var(--gradient-color),
 				var(--gradient-color),
@@ -385,8 +386,9 @@
 	/* Allows each letter to be side-by-side */
 	display: inline-block;
 
-	will-change: text-shadow, background-image, transform;
 }
+
+.Vocals.Active .Letter { will-change: text-shadow, background-image, transform; }
 
 /* Spotify */
 .main-nowPlayingView-lyricsContent {

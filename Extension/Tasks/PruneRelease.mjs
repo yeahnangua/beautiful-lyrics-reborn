@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { auxiliaryFilePattern } from './ReleaseFiles.mjs';
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const directory = join(root, "Extension/Builds/Release");
@@ -23,7 +24,7 @@ const remember = text => {
     if (!existsSync(join(directory, runtime.file))) throw Error(`Missing fullscreen runtime: ${runtime.file}`);
     runtimeFiles.set(file, runtime.file);
     auxiliaryFiles.set(file, Object.values(runtime.assets ?? {}).map(asset => {
-      if (!/^beautiful-lyrics-reborn-(?:nebbia|cappella)\.[a-f0-9]{16}\.json$/.test(asset.file) || !/^[a-f0-9]{64}$/.test(asset.sha256)
+      if (!auxiliaryFilePattern.test(asset.file) || !/^[a-f0-9]{64}$/.test(asset.sha256)
         || !existsSync(join(directory,asset.file))) throw Error('Missing or invalid auxiliary resource');
       return asset.file;
     }));
@@ -42,18 +43,20 @@ const commits = execFileSync("git", ["log", historyRef, "--format=%H", "--", man
 }).trim().split("\n").filter(Boolean);
 for (const commit of commits) {
   if (keep.size === 3) break;
+  try {
   const manifest = execFileSync("git", ["show", `${commit}:${manifestPath}`], {
     cwd: root, encoding: "utf8",
   });
   const file = readReleaseFile(manifest);
   if (existsSync(join(directory, file))) { remember(manifest); keep.add(file); }
+  } catch (error) { console.warn(`Skipping incomplete historical release ${commit}: ${error.message}`); }
 }
 const keepRuntimes = new Set([...keep].map(file => runtimeFiles.get(file)).filter(Boolean));
 const keepAuxiliary = new Set([...keep].flatMap(file => auxiliaryFiles.get(file) ?? []));
 
 for (const file of readdirSync(directory)) {
   if ((releaseFilePattern.test(file) && !keep.has(file)) || (/^beautiful-lyrics-reborn-fullscreen\.[a-f0-9]{16}\.mjs$/.test(file) && !keepRuntimes.has(file))
-    || (/^beautiful-lyrics-reborn-(?:nebbia|cappella)\.[a-f0-9]{16}\.json$/.test(file) && !keepAuxiliary.has(file))) {
+    || (auxiliaryFilePattern.test(file) && !keepAuxiliary.has(file))) {
     // Freeze the legacy main-branch payloads for already-installed loaders.
     try { execFileSync('git',['ls-files','--error-unmatch',`Extension/Builds/Release/${file}`],{cwd:root,stdio:'ignore'}); continue; } catch {}
     unlinkSync(join(directory, file));

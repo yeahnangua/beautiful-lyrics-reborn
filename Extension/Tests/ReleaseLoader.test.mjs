@@ -59,7 +59,7 @@ test("loads latest once and keeps one update notice visible until its close butt
   assert.equal(f.calls[0].url, pointer);
   assert.equal(f.calls[0].options.headers, undefined);
   assert.ok(f.calls.slice(1).every(call => !call.options.headers?.["User-Agent"]));
-  assert.deepEqual(f.calls.filter(call => call.url.endsWith("latest.json")).map(call => call.url), [pointer]);
+  assert.equal(new Set(f.calls.filter(call => call.url.endsWith("latest.json")).map(call => call.url)).size, 4);
   f.runtime.fetch = async () => Response.json(f.old); // Rollback is also an update.
   await f.tick(); await f.tick();
   assert.equal(f.notifications.length, 1);

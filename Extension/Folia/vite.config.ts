@@ -1,7 +1,17 @@
 import { defineConfig } from 'vite';
 import tailwind from '@tailwindcss/postcss';
 
-// Folia is compiled to one local module before the extension's Deno/esbuild pass.
+const inline = process.env.FOLIA_INLINE_ASSETS === '1';
+const threeModes = /\/visualizer\/(diorama|machi|metaphor)\//;
+const pixiModes = /\/visualizer\/(hanabi|lumiere|sonnet|tempera)\//;
+
+// The first group owns React, the lightweight modes and helpers used by both engines.
+// A renderer must only depend on this group, never on another renderer.
+function inCore(id: string) {
+  if (id.endsWith('/src/online.ts') || /\/(pixiRuntimeHost|paragraphStructure|lucidePath2d)\.ts$/.test(id)) return true;
+  return /\/visualizer\/[^/]+\/Visualizer[^/]*\.tsx$/.test(id) && !threeModes.test(id) && !pixiModes.test(id);
+}
+
 export default defineConfig({
   plugins: [{
     name: 'isolate-paper-shader-css',
@@ -18,11 +28,23 @@ export default defineConfig({
   build: {
     target: 'es2022',
     outDir: 'dist',
-    lib: { entry: 'src/mount.tsx', formats: ['es'], fileName: () => 'folia.mjs' },
+    lib: { entry: inline ? 'src/mount.tsx' : 'src/online.ts', formats: [inline ? 'es' : 'cjs'], fileName: () => 'folia.mjs' },
     cssCodeSplit: false,
     assetsInlineLimit: () => true,
     rollupOptions: {
-      output: { codeSplitting: false },
+      preserveEntrySignatures: inline ? 'strict' : 'allow-extension',
+      output: {
+        minify: true,
+        chunkFileNames: '[name].mjs',
+        codeSplitting: inline ? false : {
+          groups: [
+            { name: 'core', test: inCore, priority: 10 },
+            { name: 'icons', test: /lucide-react\/(dynamicIconImports|dist\/esm\/icons\/)/, priority: 5 },
+            { name: 'three', test: threeModes },
+            { name: 'pixi', test: id => pixiModes.test(id) || id.includes('/node_modules/pixi.js/') },
+          ],
+        },
+      },
       onwarn(warning, warn) { if (warning.code !== 'MODULE_LEVEL_DIRECTIVE') warn(warning); },
     },
   },

@@ -11,8 +11,8 @@ export class FoliaModel {
   readonly audioBands = { bass: motionValue(0), lowMid: motionValue(0), mid: motionValue(0), vocal: motionValue(0), treble: motionValue(0) };
   readonly offset = motionValue(0);
   private listeners = new Set<() => void>();
-  state: { player: PlayerSnapshot; index: number; panel: 'settings' | 'playlist' | null; failed: boolean };
-  constructor(player: PlayerSnapshot) { this.state = { player, index: -1, panel: null, failed: false }; this.installBeats(player); }
+  state: { player: PlayerSnapshot; index: number; panel: 'settings' | 'playlist' | null; failed: boolean; boundaryEpoch: number };
+  constructor(player: PlayerSnapshot) { this.state = { player, index: -1, panel: null, failed: false, boundaryEpoch: 0 }; this.installBeats(player); }
   private installBeats(player: PlayerSnapshot) {
     beginBeatFxTrack(player.key);
     setBeatFxEvents(player.key, player.beats ?? [], player.beats?.length ? 'spotify' : 'none');
@@ -28,7 +28,7 @@ export class FoliaModel {
     const changed = player.key !== this.state.player.key;
     if (changed || player.beats !== this.state.player.beats) this.installBeats(player);
     this.change({ player, index: activeLineIndex(player.lyrics.lines, this.lyricTime.get()),
-      ...(changed ? { panel: null, failed: false } : {}) });
+      ...(changed ? { panel: null, failed: false, boundaryEpoch: this.state.boundaryEpoch + (this.state.failed ? 1 : 0) } : {}) });
   }
   step(time: number, offset: number, audio: AudioFrame) {
     tickHostBeatFx(time, this.state.player.playing && (typeof document === 'undefined' || !document.hidden));

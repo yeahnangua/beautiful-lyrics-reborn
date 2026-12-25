@@ -17,6 +17,7 @@ import type { FoliaHandle, PlayerSnapshot } from "../../../Folia/src/contracts.t
 import { LoadFullscreenRuntime } from "../../Modules/FullscreenRuntime.ts"
 import { EmitMetric, RecordFullscreenUse, MeasureLyricsDisplay } from "../../Modules/Metrics.ts"
 import { PlaylistBridge } from "./PlaylistBridge.ts"
+import { lyricsLanguage, lyricsText } from "@Universal/Modules/LyricsText.ts"
 
 // Spotify owns playback/navigation; the isolated Folia root consumes snapshots and precise clocks.
 let LastPageLocation: string | undefined
@@ -46,11 +47,12 @@ export default class PageView implements Giveable {
     Object.assign(loader.style, { position: "fixed", bottom: "100px", right: "24px", zIndex: "1001", padding: "20px", background: "#18181b", color: "white", borderRadius: "12px" })
     loader.setAttribute("role", "status")
     const message = document.createElement("p")
+    const text = lyricsText[lyricsLanguage(Spotify.Locale?.getLocale?.() ?? navigator.language)]
     const retry = document.createElement("button")
-    retry.textContent = "重试"
+    retry.textContent = text.retry
     retry.hidden = true
     const close = document.createElement("button")
-    close.textContent = "关闭"
+    close.textContent = text.close
     loader.append(message, retry, close)
     document.body.append(loader)
     this.Maid.Give(() => loader.remove())
@@ -59,21 +61,26 @@ export default class PageView implements Giveable {
       this.Maid.Give(MeasureLyricsDisplay(loader, "fullscreen"), "DisplayMeasurement")
     }
     measureWaiting()
+    let readyRuntime: Awaited<ReturnType<typeof LoadFullscreenRuntime>> | undefined
+    let loadStarted = 0
+    const mountReady = () => {
+      if (!this.active || !Song || !readyRuntime || this.Handle) return
+      this.Mount(readyRuntime.mountFolia)
+      loader.remove()
+      EmitMetric("fullscreen_load", { durationMs: Math.round(performance.now() - loadStarted), source: readyRuntime.source, outcome: "success" })
+      RecordFullscreenUse()
+    }
     const load = async () => {
       if (this.loading || !this.active) return
-      this.loading = true; retry.hidden = true; message.textContent = "正在加载全屏组件…"
-      const started = performance.now()
+      this.loading = true; retry.hidden = true; message.textContent = text.fullscreenLoading
+      loadStarted = performance.now()
       try {
-        const runtime = await LoadFullscreenRuntime(this.loadController.signal)
-        if (!this.active || !Song) return
-        this.Mount(runtime.mountFolia)
-        loader.remove()
-        EmitMetric("fullscreen_load", { durationMs: Math.round(performance.now() - started), source: runtime.source, outcome: "success" })
-        RecordFullscreenUse()
+        readyRuntime ??= await LoadFullscreenRuntime(this.loadController.signal)
+        mountReady()
       } catch {
         if (!this.active || this.loadController.signal.aborted) return
-        message.textContent = "全屏组件加载失败，请重试。"; retry.hidden = false
-        EmitMetric("fullscreen_load", { durationMs: Math.round(performance.now() - started), source: "network", outcome: "failed" })
+        message.textContent = text.fullscreenFailed; retry.hidden = false
+        EmitMetric("fullscreen_load", { durationMs: Math.round(performance.now() - loadStarted), source: "network", outcome: "failed" })
       } finally { this.loading = false }
     }
     retry.onclick = () => void load()
@@ -83,7 +90,10 @@ export default class PageView implements Giveable {
     this.Maid.Give(() => document.removeEventListener("keydown", escapeLoading))
     this.Maid.Give(SongChanged.Connect(() => {
       if (!Song) this.Close()
-      else if (!this.Handle) measureWaiting()
+      else if (!this.Handle) {
+        measureWaiting()
+        if (readyRuntime) void load()
+      }
     }))
     const songCheck = setTimeout(() => { if (this.active && !Song) this.Close() }, 1000)
     this.Maid.Give(() => clearTimeout(songCheck))

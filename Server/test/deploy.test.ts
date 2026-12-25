@@ -13,7 +13,7 @@ describe("lyrics authentication deployment gate", () => {
     expect(() => assertLyricsAuthDeployment(config, ["LYRICS_SESSION_SECRET"], "true")).not.toThrow();
   });
   it("rejects absent and shared rate-limit namespaces", () => {
-    for (const binding of ["LYRICS_SESSION_LIMITER", "LYRICS_TOKEN_LIMITER", "LYRICS_IP_LIMITER"]) {
+    for (const binding of ["LYRICS_SESSION_LIMITER", "LYRICS_TOKEN_LIMITER", "LYRICS_IP_LIMITER", "LYRICS_POLICY_LIMITER", "METRICS_LIMITER", "LYRICS_REFRESH_LIMITER"]) {
       expect(() => assertLyricsAuthDeployment(config.replace(`name = "${binding}"`, 'name = "OTHER"'), ["LYRICS_SESSION_SECRET"], "true")).toThrow(binding);
     }
     expect(() => assertLyricsAuthDeployment(config.replace('namespace_id = "823603"', 'namespace_id = "823602"'), ["LYRICS_SESSION_SECRET"], "true")).toThrow("separate");

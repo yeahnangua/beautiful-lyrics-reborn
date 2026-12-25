@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { Maid } from '../../Universal/Modules/Maid.ts';
 import { Signal } from '../../Universal/Modules/Signal.ts';
+import { lyricsLanguage, lyricsText } from '../../Universal/Modules/LyricsText.ts';
 
 // Test the real Spotify host lifecycle and input handling independently of browser renderers.
 const source=stripTypeScriptTypes(await readFile(new URL('../Source/LyricViews/Page/Fullscreen.ts',import.meta.url),'utf8'),{mode:'transform'})
@@ -24,7 +25,7 @@ async function fixture(run, options={}) {
   };
   const history={entries:[{pathname:'/album/previous'},{pathname:'/BeautifulLyrics/Fullscreen'}],push:()=>{closed++;view?.Destroy();}};
   const player={getVolume:()=>0.5,data:{item:{name:'Song',artists:[],album:{name:'Album'}}},back(){},next(){},setVolume(){}};
-  const mocks={Maid,document,navigator:{language:'en'},Spotify:{Locale:{getLocale:()=> 'en'}},SpotifyHistory:history,SpotifyPlayer:player,
+  const mocks={Maid,lyricsLanguage,lyricsText,document,navigator:{language:'en'},Spotify:{Locale:{getLocale:()=> 'en'}},SpotifyHistory:history,SpotifyPlayer:player,
     EmitMetric(){},RecordFullscreenUse(){},MeasureLyricsDisplay:(element,view)=>{const measurement={element,view,active:true};measurements.push(measurement);return ()=>{measurement.active=false;};},
     ...signals,Song:{Type:'Streamed',Uri:'spotify:track:fixture',Duration:60},SongDetails:undefined,SongLyrics:undefined,SongProviderLyrics:undefined,HaveSongLyricsLoaded:false,
     Timestamp:12,IsPlaying:true,IsShuffling:false,LoopMode:'Off',IsLiked:false,
@@ -39,9 +40,12 @@ async function fixture(run, options={}) {
   mocks.LoadFullscreenRuntime=async()=>({mountFolia:mocks.mountFolia,source:'embedded'});
   if(options.load)mocks.LoadFullscreenRuntime=signal=>options.load(signal,mocks.mountFolia);
   if(options.mountFailure)mocks.mountFolia=()=>{throw Error('mount failed')};
-  const PageView=new Function(...Object.keys(mocks),source+'\nreturn PageView;')(...Object.values(mocks));
+  if (options.noSong) mocks.Song = undefined;
+  const factory=new Function(...Object.keys(mocks),source+'\nreturn {PageView, setSong: value => { Song = value; }};')(...Object.values(mocks));
+  const { PageView } = factory;
   try{
     await run({async mount(native){view=new PageView(native?true:undefined);await new Promise(resolve=>setImmediate(resolve));return view;},document,listeners,main,signals,body,
+      setSong: value => { factory.setSong(value); signals.SongChanged.Fire(); },
       setPanel:()=>{panel=true;},state:()=>({closed,destroyed,updates,steps,requested,exited,measurements}),
       escape(){listeners.get('keydown')?.({key:'Escape',preventDefault(){},stopImmediatePropagation(){}});}});
   }finally{
@@ -84,4 +88,19 @@ test('expired native fullscreen permission leaves cinema mounted and releases it
   f.signals.IsPlayingChanged.Fire();assert.ok(f.state().updates.length>1);
   view.Destroy();assert.equal(f.main.style.display,'grid');assert.equal(f.state().destroyed,1);
  },{nativeFailure:true});
+});
+
+test('runtime arriving before the song mounts once when the song becomes ready', async () => {
+  let loads = 0;
+  await fixture(async f => {
+    await f.mount(false);
+    assert.equal(f.state().updates.length, 0);
+    assert.equal(f.body.children[0].removed, false);
+    f.setSong({ Type: 'Streamed', Uri: 'spotify:track:late', Duration: 60 });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.body.children[0].removed, true);
+    assert.equal(f.main.style.display, 'none');
+    assert.equal(loads, 1);
+    assert.equal(f.body.children.filter(element => element.id === 'BeautifulLyrics-FoliaFullscreen').length, 1);
+  }, { noSong: true, load: async (_signal, mountFolia) => { loads++; return { mountFolia, source: 'embedded' }; } });
 });

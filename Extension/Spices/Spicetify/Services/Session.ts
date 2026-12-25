@@ -84,7 +84,8 @@ export const OnSpotifyReady = SpotifyReadyPromise
 			if (SpotifyRequestBuilder === undefined) {
 				const stack: Record<string, unknown>[] = [Spotify]
 				const seenInStack = new Set()
-				while (stack.length > 0) {
+					let inspected = 0
+					while (stack.length > 0 && inspected++ < 2000) {
 					const searchIn = stack.pop()!
 					for (
 						const key
@@ -126,9 +127,7 @@ export const OnSpotifyReady = SpotifyReadyPromise
 
 			// Failed to find the SpotifyRequestBuilder
 			if (SpotifyRequestBuilder === undefined) {
-				console.warn("Failed to find SpotifyRequestBuilder")
-				GlobalMaid.Give(Defer(CheckForServices))
-				return
+					console.warn("SpotifyRequestBuilder unavailable; continuing without request deduplication")
 			}
 		}
 

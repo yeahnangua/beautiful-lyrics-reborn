@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
+import { EventEmitter } from 'node:events';
 import { Abortable, CreateAbortScope } from '../../Universal/Modules/Async.ts';
 import { Signal } from '../../Universal/Modules/Signal.ts';
 
 const source = await readFile(new URL('../Spices/Spicetify/Services/Player/mod.ts', import.meta.url), 'utf8');
+const seekSource = source.slice(source.indexOf('export const SeekTo'), source.indexOf('export const GetTimestampString')).replace('export ', '');
 const start = source.indexOf('// Handle position syncing');
 const clockSource = source.slice(start, source.indexOf('\n\t\t}', start));
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -24,24 +26,28 @@ function fixture(t, { resume = async () => {}, local = false, timeoutMs = 2000 }
     Destroy() { destroyed = true; for (const item of tasks.values()) dispose(item); tasks.clear(); },
   };
   t.after(() => maid.Destroy());
+  const seeks = [];
   const platform = { PlaybackAPI: { _isLocal: local }, PlayerAPI: {
-    _events:{addListener(){},removeListener(){}}, _contextPlayer: { resume }, _state: { positionAsOfTimestamp: 10000, timestamp: 100000 },
+    _events: new EventEmitter(), _contextPlayer: { resume }, _state: { positionAsOfTimestamp: 10000, timestamp: 100000 },
   } };
   const mocks = {
     SpotifyPlatform: platform, PlayerMaid: maid, SongChangedSignal: songChanged, IsPlayingChangedSignal: playingChanged,
+    SpotifyPlayer: { seek: ms => seeks.push(ms) }, PausedSeekSignal: new Signal(),
     TimeSteppedSignal: { Fire: (...args) => frames.push(args) },
     Abortable, CreateAbortScope: (ms, parent) => CreateAbortScope(Math.min(ms, timeoutMs), parent),
     Date: { now: () => 100000 + clock }, performance: { now: () => clock },
     Timeout: (seconds, callback) => ({ seconds, callback }), Defer: callback => ({ callback }),
   };
-  const body = stripTypeScriptTypes('let IsPlaying = true, Timestamp = 0; let Song = {Uri:"A"};\n' + clockSource, { mode: 'transform' });
+  const body = stripTypeScriptTypes('let IsPlaying = true, Timestamp = 0; let Song = {Uri:"A"};\n' + seekSource + clockSource, { mode: 'transform' });
   const app = new Function(...Object.keys(mocks), body + `
     return {
+      seek: SeekTo,
       snapshot: () => ({ Timestamp, syncedPosition }),
       changeSong() { Song = {Uri:'B'}; Timestamp = 0; SongChangedSignal.Fire(); },
       pause() { IsPlaying = false; IsPlayingChangedSignal.Fire(); },
+      play() { IsPlaying = true; IsPlayingChangedSignal.Fire(); },
     };`)(...Object.values(mocks));
-  return { ...app, platform, tasks, frames, destroy: () => maid.Destroy(),
+  return { ...app, platform, tasks, frames, seeks, destroy: () => maid.Destroy(),
     advance: ms => { clock += ms; },
     run(key) { const task = tasks.get(key); assert.ok(task, `Missing ${key}`); tasks.delete(key); return task.callback(); },
   };
@@ -91,6 +97,63 @@ test('local and paused playback use state directly without remote resume calls',
   assert.equal(app.tasks.has('TimestampPositionSync'),false);
   assert.equal(app.tasks.has('Timestep'),false);
   assert.equal(app.snapshot().Timestamp, 25); assert.equal(calls, 0);
+});
+
+test('paused seeks reconcile once when Spotify never publishes an update', t => {
+  const app = fixture(t, { local: true });
+  app.platform.PlayerAPI._state.positionAsOfTimestamp = 214490;
+  app.pause();
+  app.seek(225.75);
+  assert.deepEqual(app.seeks, [225750]);
+  assert.equal(app.snapshot().Timestamp, 225.75);
+  app.run('TimestampPositionSync');
+  assert.equal(app.snapshot().Timestamp, 214.49);
+  assert.deepEqual(app.frames.at(-1), [0, true]);
+  assert.equal(app.tasks.has('TimestampPositionSync'), false);
+  assert.equal(app.tasks.has('Timestep'), false);
+});
+
+test('a paused seek accepts silent state changes, late events and small keyboard steps', t => {
+  const app = fixture(t, { local: true });
+  const api = app.platform.PlayerAPI;
+  app.pause();
+  app.seek(12);
+  api._state.positionAsOfTimestamp = 12000;
+  const frameCount = app.frames.length;
+  app.run('TimestampPositionSync');
+  assert.equal(app.frames.length, frameCount);
+  assert.equal(app.snapshot().Timestamp, 12);
+  app.seek(12.01);
+  app.run('TimestampPositionSync');
+  assert.equal(app.snapshot().Timestamp, 12);
+  api._state.positionAsOfTimestamp = 12010;
+  api._events.emit('update');
+  assert.equal(app.snapshot().Timestamp, 12.01);
+  app.seek(20);
+  api._events.emit('update');
+  assert.equal(app.snapshot().Timestamp, 12.01);
+});
+
+test('new seeks, track changes, play and teardown supersede pending paused checks', t => {
+  const app = fixture(t, { local: true });
+  app.pause();
+  app.seek(16);
+  const first = app.tasks.get('TimestampPositionSync');
+  app.seek(18);
+  assert.notEqual(app.tasks.get('TimestampPositionSync'), first);
+  app.platform.PlayerAPI._state.positionAsOfTimestamp = 3000;
+  app.changeSong();
+  assert.equal(app.tasks.has('TimestampPositionSync'), false);
+  assert.equal(app.snapshot().Timestamp, 3);
+  app.seek(11);
+  app.play();
+  assert.equal(app.tasks.get('TimestampPositionSync').seconds, 1);
+  assert.ok(app.tasks.has('Timestep'));
+  app.pause();
+  app.seek(23);
+  app.destroy();
+  assert.equal(app.tasks.size, 0);
+  assert.equal(app.platform.PlayerAPI._events.listenerCount('update'), 0);
 });
 
 test('old song syncs and teardown cannot publish late positions or restart timers', async t => {

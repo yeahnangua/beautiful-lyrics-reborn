@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { createAccessTokenProvider, getPlatformToken } from '../Spices/Spicetify/Services/AccessToken.ts';
 import { LyricsSessionError } from '../Spices/Spicetify/Services/LyricsSession.ts';
-import { getTrackIsrc } from '../Spices/Spicetify/Services/TrackInformation.ts';
+import { getTrackIsrc, resolveTrackIsrc } from '../Spices/Spicetify/Services/TrackInformation.ts';
 import { Abortable, CreateAbortScope, Delay } from '../../Universal/Modules/Async.ts';
 import { Revision } from '../../Universal/Modules/Revision.ts';
 import { compileWithStyles, injectStyles } from '../Spices/Build/Styles.mjs';
@@ -280,7 +280,7 @@ test('actual lyric loader regenerates mismatched transformed caches and never pu
 
 const flushLyrics = () => new Promise(resolve => setImmediate(resolve));
 const prefetchLyrics = id => ({Type:'Static',Lines:[{Text:id}],RequestId:id,LyricsHash:id});
-async function setupLyricsPrefetch({queue=['B','C'],cache=new Map(),readCache=id=>Promise.resolve(cache.get(id)),resolveIsrc=async()=>undefined,resolveApple=async()=>null}={}) {
+async function setupLyricsPrefetch({queue=['B','C'],cache=new Map(),readCache=id=>Promise.resolve(cache.get(id)),readTransformed=async()=>undefined,resolveIsrc=async()=>null,resolveApple=async()=>null}={}) {
  const code=lyricsLoader(await read('../Spices/Spicetify/Services/Player/mod.ts'));
  const requests=[],published=[],cached=[],cleanup=[],metrics=[];
  const track=id=>({type:'track',isLocal:false,uri:'spotify:track:'+id,name:id,duration:{milliseconds:180000}});
@@ -288,7 +288,7 @@ async function setupLyricsPrefetch({queue=['B','C'],cache=new Map(),readCache=id
  const state=evaluate('let Song={Type:"Streamed",Id:"A",Duration:180},SongLyrics,SongProviderLyrics,SongLyricsFromCache=false,HaveSongLyricsLoaded=false;'+code,
   {EmitMetric:(kind,fields)=>metrics.push({kind,...fields}),PlayerMaid:{Give:fn=>cleanup.push(fn)},SpotifyPlayer:player,SpotifyURI:{from:uri=>({id:uri.split(':').at(-1)})},track,
    ProviderLyricsStore:{GetItem:readCache,SetItem:async(id,value)=>{cached.push(id);cache.set(id,value)},DeleteItem:async id=>cache.delete(id)},
-   TransformedLyricsStore:{GetItem:async()=>undefined,SetItem:async()=>{}},
+   TransformedLyricsStore:{GetItem:readTransformed,SetItem:async()=>{}},
    BuildLyricsRequestURL:id=>'https://example.test/lyrics/'+id,TransformProviderLyrics:async value=>({...value,Language:'eng'}),
    SongLyricsLoadedSignal:{Fire:()=>published.push(state.state())},ShouldRefreshCachedLyrics:async()=>false,
    SpotifyPlatform:{PlatformData:{app_platform:'test'},version:'test'},GetSpotifyAccessToken:async()=> 'token',ResolveAppleMusicId:resolveApple,ResolveTrackIsrc:resolveIsrc,
@@ -306,6 +306,7 @@ test('current lyrics and prefetch send the ISRC belonging to each captured song'
   assert.deepEqual(app.requests.map(request=>request.id).sort(),['A','B','C']);
   for(const request of app.requests){
    assert.equal(request.url.searchParams.get('apple_id'),'123');
+   assert.equal(request.url.searchParams.get('isrc'),codes[request.id]);
    request.resolve({...prefetchLyrics(request.id),Type:'Syllable',StartTime:0,EndTime:1,Content:[]});
   }
   await flushLyrics();
@@ -337,6 +338,129 @@ test('late Apple matching cannot delay initial lyrics and supplements only Apple
   assert.equal(app.state().SongLyrics.RequestId,'improved');assert.equal(app.requests.length,2);
  }finally{app.destroy()}
 });
+
+test('a new ISRC and Apple match share one full lookup before caching a miss', async t => {
+  const apple = deferred(), cache = new Map();
+  const app = await setupLyricsPrefetch({
+    queue: [], cache,
+    resolveApple: () => apple.promise,
+    resolveIsrc: (id, signal) => resolveTrackIsrc(async () => ({
+      external_id: [{ type: 'isrc', id: 'USABC2400001' }],
+    }), id, signal),
+  });
+  t.after(app.destroy);
+  app.load('A', [], true);
+  await flushLyrics();
+  assert.equal(app.requests[0].url.searchParams.has('isrc'), false);
+  apple.resolve({ id: '123', title: 'Song' });
+  app.requests[0].empty(true);
+  await flushLyrics();
+  const query = app.requests[1].url.searchParams;
+  assert.equal(query.get('isrc'), 'USABC2400001');
+  assert.equal(query.get('apple_id'), '123');
+  assert.equal(query.get('apple_title'), 'Song');
+  assert.equal(query.get('refresh'), '1');
+  assert.equal(query.has('lookup'), false);
+  assert.equal(cache.has('A'), false);
+  app.requests[1].resolve({ ...prefetchLyrics('by-isrc'), Type: 'Syllable', Content: [] });
+  await flushLyrics();
+  app.load('A', []);
+  await flushLyrics();
+  assert.equal(app.requests.length, 2);
+  assert.equal(app.state().SongLyrics.RequestId, 'by-isrc');
+  assert.equal(app.state().SongLyricsFromCache, true);
+});
+
+test('a fast empty reply waits for the pending ISRC and never repeats an already queried Apple ID', async t => {
+  const isrc = deferred(), cache = new Map();
+  const app = await setupLyricsPrefetch({
+    queue: [], cache, resolveIsrc: () => isrc.promise, resolveApple: async () => ({ id: '123', title: 'Song' }),
+  });
+  t.after(app.destroy);
+  app.load('A', []);
+  await flushLyrics();
+  assert.equal(app.requests[0].url.searchParams.get('apple_id'), '123');
+  app.requests[0].empty(true);
+  await flushLyrics();
+  assert.equal(app.requests.length, 1);
+  assert.equal(cache.has('A'), false);
+  isrc.resolve('USABC2400001');
+  await flushLyrics();
+  const query = app.requests[1].url.searchParams;
+  assert.equal(query.get('isrc'), 'USABC2400001');
+  assert.equal(query.has('apple_id'), false);
+  assert.equal(query.has('lookup'), false);
+  app.requests[1].empty(true);
+  await flushLyrics();
+  assert.equal(app.requests.length, 2);
+  assert.equal(cache.get('A'), false);
+});
+
+test('only a completed metadata lookup can confirm a miss without an ISRC', async t => {
+  for (const outcome of ['timeout', 'offline', 'no-code']) {
+    const cache = new Map();
+    const lookup = async () => {
+      if (outcome === 'timeout') return new Promise(() => {});
+      if (outcome === 'offline') throw Error('offline');
+      return { external_id: [] };
+    };
+    const app = await setupLyricsPrefetch({
+      queue: [], cache, resolveIsrc: (id, signal) => resolveTrackIsrc(lookup, id, signal, 10),
+    });
+    t.after(app.destroy);
+    app.load('A', []);
+    await flushLyrics();
+    app.requests[0].empty(true);
+    if (outcome === 'timeout') await new Promise(resolve => setTimeout(resolve, 20));
+    await flushLyrics();
+    assert.equal(app.metrics[0].outcome, 'none');
+    assert.equal(cache.has('A'), outcome === 'no-code', outcome);
+    assert.equal(app.metrics[0].reason, outcome === 'no-code' ? undefined : 'unconfirmed');
+  }
+});
+
+test('a cached Apple ID is not queried again for an initial non-syllable result', async t => {
+  const app = await setupLyricsPrefetch({ queue: [], resolveApple: async () => ({ id: '123', title: 'Song' }) });
+  t.after(app.destroy);
+  app.load('A', []);
+  await flushLyrics();
+  assert.equal(app.requests[0].url.searchParams.get('apple_id'), '123');
+  app.requests[0].resolve(prefetchLyrics('already-checked'));
+  await flushLyrics();
+  assert.equal(app.requests.length, 1);
+  assert.equal(app.published.length, 1);
+  assert.equal(app.metrics.length, 1);
+});
+
+for (const switchFirst of [true, false]) {
+  test(`promoted prefetch shows available lines when switching ${switchFirst ? 'before' : 'after'} the initial reply`, async t => {
+    const apple = deferred();
+    const app = await setupLyricsPrefetch({ queue: ['B'], resolveApple: () => apple.promise });
+    t.after(app.destroy);
+    app.prefetch();
+    await flushLyrics();
+    if (switchFirst) app.load('B', []);
+    app.requests[0].resolve({ ...prefetchLyrics('lines'), Type: 'Line', Content: [] });
+    await flushLyrics();
+    if (!switchFirst) {
+      assert.equal(app.published.length, 0);
+      app.load('B', []);
+      await flushLyrics();
+    }
+    assert.equal(app.state().SongLyrics.RequestId, 'lines');
+    assert.equal(app.state().HaveSongLyricsLoaded, true);
+    assert.equal(app.metrics.length, 0);
+    apple.resolve({ id: '123', title: 'Song' });
+    await flushLyrics();
+    assert.equal(app.requests.length, 2);
+    assert.equal(app.requests[1].url.searchParams.get('lookup'), 'apple');
+    if (switchFirst) app.requests[1].resolve({ ...prefetchLyrics('words'), Type: 'Syllable', Content: [] });
+    else app.requests[1].empty(true);
+    await flushLyrics();
+    assert.deepEqual(app.published.map(state => state.SongLyrics.RequestId), switchFirst ? ['lines', 'words'] : ['lines']);
+    assert.deepEqual(app.metrics.map(event => event.source), ['prefetch']);
+  });
+}
 
 test('song details still finish loading when Spotify metadata contains no ISRC',async()=>{
  const source=await read('../Spices/Spicetify/Services/Player/mod.ts');
@@ -413,6 +537,45 @@ test('prefetch misses are reused, with persistent storage reserved for confirmed
    assert.equal(app.state().SongLyrics.RequestId,'recovered');
   } finally {app.destroy();}
  }
+});
+
+test('forced refresh cancels a live prefetch and bypasses both lyric snapshots', async t => {
+  const cache = new Map(), reads = [];
+  const app = await setupLyricsPrefetch({
+    queue: ['B'], cache,
+    readTransformed: async id => { reads.push(id); return prefetchLyrics('stale'); },
+  });
+  t.after(app.destroy);
+  app.prefetch();
+  await flushLyrics();
+  cache.set('B', prefetchLyrics('stale'));
+  app.load('B', [], true);
+  await flushLyrics();
+  assert.equal(app.requests[0].signal.aborted, true);
+  assert.equal(app.requests[1].url.searchParams.get('refresh'), '1');
+  app.requests[1].resolve({ ...prefetchLyrics('fresh'), Type: 'Syllable', Content: [] });
+  await flushLyrics();
+  app.requests[0].resolve(prefetchLyrics('late'));
+  await flushLyrics();
+  assert.deepEqual(reads, []);
+  assert.equal(cache.get('B').RequestId, 'fresh');
+  assert.equal(app.state().SongLyrics.RequestId, 'fresh');
+});
+
+test('a promoted cache hit shares the pending read and retains its cache provenance', async t => {
+  const gate = deferred(), reads = [];
+  const app = await setupLyricsPrefetch({
+    queue: ['B'], readCache: id => { reads.push(id); return gate.promise; },
+  });
+  t.after(app.destroy);
+  app.prefetch();
+  app.load('B', []);
+  gate.resolve(prefetchLyrics('cached'));
+  await flushLyrics();
+  assert.deepEqual(reads, ['B']);
+  assert.equal(app.state().SongLyricsFromCache, true);
+  assert.equal(app.metrics[0].source, 'cache');
+  assert.deepEqual(app.requests, []);
 });
 
 test('pending cache reads deduplicate repeated queue items and can be promoted or cancelled before fetching',async()=>{
@@ -493,4 +656,19 @@ test('actual loader removes only blocked track caches, retains unaffected/restor
  }
  const late=deferred(),stale=setup(late.promise);stale.load();await new Promise(resolve=>setImmediate(resolve));stale.switch();late.resolve([{provider:'qqmusic',lyricsType:'Syllable'}]);await new Promise(resolve=>setImmediate(resolve));
  assert.equal(stale.state().SongProviderLyrics,undefined);assert.deepEqual(stale.deleted,[]);
+});
+
+test('explicit lyrics retry immediately publishes loading and clears stale provenance on failure', async () => {
+  const app = await setupLyricsPrefetch({ queue: [] });
+  try {
+    app.load('A', [], true);
+    assert.equal(app.published.length, 1);
+    assert.equal(app.published[0].HaveSongLyricsLoaded, false);
+    assert.equal(app.published[0].SongProviderLyrics, undefined);
+    await flushLyrics();
+    app.requests[0].reject(Error('offline'));
+    await flushLyrics();
+    assert.equal(app.state().HaveSongLyricsLoaded, true);
+    assert.equal(app.state().SongProviderLyrics, undefined);
+  } finally { app.destroy(); }
 });

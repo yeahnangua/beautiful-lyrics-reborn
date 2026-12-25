@@ -3,7 +3,6 @@ import { AnimatePresence, motion, MotionValue, useSpring, useTransform } from 'f
 import { AudioBands, Theme } from '../../../../types';
 import { useLucideIcons } from '../../../../hooks/useLucideIcons';
 import { getLucideIconStatus, resolveLucideIcon } from '../../../../services/lucideIconResolver';
-import './GeometricBackground.css';
 
 // src/components/visualizer/backgrounds/common/GeometricBackground.tsx
 

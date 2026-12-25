@@ -149,7 +149,8 @@ export const useShownLayers = <T>(
     const shown = nextShownLayers(layers, value, animate, waits);
     if (shown !== layers) setLayers(shown);
     const onLeft = useCallback((key: number) => {
-        setLayers(list => list.filter(layer => layer.key !== key));
+        // A deferred mode switch can restore a layer before its previous fade finishes.
+        setLayers(list => list.filter(layer => layer.key !== key || !layer.leaving || layer.waits));
     }, []);
     const onStart = useCallback((key: number) => {
         setLayers(list => startedLayers(list, key));
@@ -250,6 +251,7 @@ export const useLayerAnimation = (
         return () => {
             window.clearTimeout(fallback);
             stopFollowing?.();
+            animation.onfinish = null;
             animation.cancel();
             release?.();
         };

@@ -5,6 +5,7 @@ describe("upstream user agent", () => {
   it("identifies all provider requests while preserving compatibility UAs and credentials", async () => {
     const requests: Headers[] = [];
     const fetcher = contextFetch(vi.fn(async (_input, init) => {
+      expect(init?.redirect).toBe('manual');
       requests.push(new Headers(init?.headers));
       return new Response("ok");
     }) as typeof fetch);

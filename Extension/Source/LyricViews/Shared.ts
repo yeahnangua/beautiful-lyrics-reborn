@@ -68,10 +68,14 @@ export const GetCoverArtForSong = (): [string, (number | undefined)] => {
 // Blurred Cover Art Generation
 let Blurred_CovertArt: OffscreenCanvas
 let coverArtRequest = 0
+let requestedCoverArt = ""
 const CoverArtBlurred = new Signal()
 const GenerateBlurredCoverArt = async () => {
-	const request = ++coverArtRequest
 	const [coverArt, placeholderHueShift] = GetCoverArtForSong()
+	const key = `${coverArt}|${placeholderHueShift}`
+	if (key === requestedCoverArt) return
+	requestedCoverArt = key
+	const request = ++coverArtRequest
 
 	const image = new Image()
 	image.crossOrigin = "anonymous"
@@ -85,8 +89,10 @@ const GenerateBlurredCoverArt = async () => {
 	}
 	if (request !== coverArtRequest) return
 
-	const originalSize = Math.min(image.width, image.height) // Crop to a square
-	const blurExtent = Math.ceil(3 * 40) // Blur spread extent
+	const sourceSize = Math.min(image.width, image.height)
+	const originalSize = Math.min(192, sourceSize)
+	const blurRadius = originalSize / 16
+	const blurExtent = Math.ceil(3 * blurRadius)
 
 	// Create a square canvas to crop the image into a circle
 	const circleCanvas = new OffscreenCanvas(originalSize, originalSize)
@@ -101,8 +107,8 @@ const GenerateBlurredCoverArt = async () => {
 	// Draw the original image inside the circular clip
 	circleCtx.drawImage(
 		image,
-		((image.width - originalSize) / 2), ((image.height - originalSize) / 2),
-		originalSize, originalSize,
+		((image.width - sourceSize) / 2), ((image.height - sourceSize) / 2),
+		sourceSize, sourceSize,
 		0, 0,
 		originalSize, originalSize
 	)
@@ -113,7 +119,7 @@ const GenerateBlurredCoverArt = async () => {
 	const blurredCanvas = new OffscreenCanvas(expandedSize, expandedSize)
 	const blurredCtx = blurredCanvas.getContext('2d')!
 
-	blurredCtx.filter = `hue-rotate(${placeholderHueShift ?? 0}deg) blur(${40}px)`
+	blurredCtx.filter = `hue-rotate(${placeholderHueShift ?? 0}deg) blur(${blurRadius}px)`
 
 	// Draw the cropped circular image in the center of the expanded canvas
 	blurredCtx.drawImage(circleCanvas, (padding / 2), (padding / 2))

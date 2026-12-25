@@ -84,6 +84,12 @@ export default async (bundleConfiguration: BundleConfiguration = {}): Promise<un
 			build.onResolve({ filter: /FullscreenRuntime\.ts$/ }, () => ({ path: resolve("Source/Modules/FullscreenRuntimeOnline.ts") }))
 		},
 	})
+	else plugins.push({
+		name: "fullscreen-inline-assets",
+		setup(build) {
+			build.onResolve({ filter: /Folia\/dist\/folia\.mjs$/ }, () => ({ path: resolve("Folia/dist-inline/folia.mjs") }))
+		},
+	})
 
 	{
 		const resolverIndex = plugins.length

@@ -34,6 +34,7 @@ export type { TransformedLyrics }
 
 // Create our maid for the Player
 const PlayerMaid = GlobalMaid.Give(new Maid())
+const PausedSeekSignal = new Signal()
 
 // Create our signals/expose events
 type TimeStepped = (deltaTime: number, skipped?: true) => void
@@ -158,10 +159,12 @@ export const SetIsPlaying = (isPlaying: boolean): (false | void) => (
 	&& (isPlaying ? SpotifyPlayer.play() : SpotifyPlayer.pause())
 )
 export const SeekTo = (timestamp: number): void => {
- if (!Number.isFinite(timestamp)) return
- SpotifyPlayer.seek(timestamp * 1000)
- Timestamp = Math.max(0, timestamp)
- TimeSteppedSignal.Fire(0, true)
+	if (!Number.isFinite(timestamp)) return
+	const positionMs = Math.round(Math.max(0, timestamp) * 1000)
+	SpotifyPlayer.seek(positionMs)
+	Timestamp = positionMs / 1000
+	if (!IsPlaying) PausedSeekSignal.Fire()
+	TimeSteppedSignal.Fire(0, true)
 }
 export const GetTimestampString = (): string => {
 	if (Song?.Type === "DJ") {
@@ -219,6 +222,7 @@ const LoadTrackInformation = createTrackInformationLoader({
 	setCached: (songId, information) => TrackInformationStore.SetItem(songId, information),
 	async fetchTrack(songId) {
 		const internalId = SpotifyURI.idToHex(songId)
+			if (!SpotifyRequestBuilder) throw new Error("Spotify metadata service unavailable")
 		const requestBuilder = SpotifyRequestBuilder.build()
 			.withHost("https://spclient.wg.spotify.com/metadata/4")
 			.withPath(`/track/${internalId}`)
@@ -469,7 +473,12 @@ const ResolveAppleMusicId = (lyricsRequestURL: string, parent: AbortSignal): Pro
 }
 let lyricsController: AbortController | undefined
 PlayerMaid.Give(() => lyricsController?.abort())
-const lyricsPrefetches = new Map<string, { Controller: AbortController; Promise: Promise<LyricsLookup<ProviderLyrics>> }>()
+const lyricsPrefetches = new Map<string, {
+	Controller: AbortController
+	Cached: Promise<ProviderLyrics | false | undefined>
+	Initial: Promise<ProviderLyrics>
+	Promise: Promise<LyricsLookup<ProviderLyrics>>
+}>()
 const recentMisses = new Map<string, { ExpiresAt: number; ConfirmedMiss: boolean }>()
 const negativeExpiration: ExpirationSettings = { Duration: 6 * 60, Unit: "Minutes" }
 PlayerMaid.Give(() => {
@@ -488,49 +497,60 @@ const GetRecentMiss = (songId: string): LyricsLookup<ProviderLyrics> | undefined
 	return { Value: false, ConfirmedMiss: miss.ConfirmedMiss }
 }
 
+const LyricsQuality = (lyrics: ProviderLyrics | false) => {
+	if (!lyrics) return 0
+	if (lyrics.Type === "Static") return 1
+	return lyrics.Type === "Line" ? 2 : 3
+}
+
 const FetchProviderLyrics = async (
 	songId: string, lyricsRequestURL: string, parent: AbortSignal, foreground: boolean,
-	onInitial?: (lyrics: ProviderLyrics) => Promise<void>, refresh = false
+	onInitial: (lyrics: ProviderLyrics) => void | Promise<void>, refresh = false
 ): Promise<LyricsLookup<ProviderLyrics>> => {
-	let resolvedIsrc: string | undefined
+	let resolvedIsrc: string | null | undefined
 	let resolvedApple: AppleMusicMatch | null | undefined
 	const apple = ResolveAppleMusicId(lyricsRequestURL, parent).then(value => { resolvedApple = value; return value })
-	void ResolveTrackIsrc(songId, parent).then(value => { resolvedIsrc = value }, () => undefined)
+	const isrc = ResolveTrackIsrc(songId, parent).then(value => { resolvedIsrc = value }, () => undefined)
 
-	const url = new URL(lyricsRequestURL)
 	const headers = { "X-Spotify-App-Platform": SpotifyPlatform.PlatformData.app_platform, "X-Spotify-App-Version": SpotifyPlatform.version }
-	await Promise.resolve()
-	if (resolvedIsrc) url.searchParams.set("isrc", resolvedIsrc)
-	if (resolvedApple) {
-		url.searchParams.set("apple_id", resolvedApple.id)
-		url.searchParams.set("apple_title", resolvedApple.title)
+	const requestURL = (code?: string | null, match?: AppleMusicMatch | null) => {
+		const url = new URL(lyricsRequestURL)
+		if (code) url.searchParams.set("isrc", code)
+		if (match) {
+			url.searchParams.set("apple_id", match.id)
+			url.searchParams.set("apple_title", match.title)
+		}
+		if (refresh) url.searchParams.set("refresh", "1")
+		return url
 	}
-	if (refresh) url.searchParams.set("refresh", "1")
 
+	// Include immediately available metadata without delaying the first request.
+	await Promise.resolve()
+	const url = requestURL(resolvedIsrc, resolvedApple)
 	let result = await RequestLyrics<ProviderLyrics>(FetchLyrics, url, headers, parent, foreground)
 	parent.throwIfAborted()
-	if (result.Value && result.Value.Type !== "Syllable" && onInitial) await onInitial(result.Value)
 	if (!result.Value || result.Value.Type !== "Syllable") {
+		if (result.Value) await onInitial(result.Value)
 		const matched = await Abortable(parent, () => apple)
-		if (matched) {
-			const supplement = new URL(url)
+		const newApple = matched && matched.id !== url.searchParams.get("apple_id") ? matched : undefined
+		// Only a miss waits for the bounded ISRC lookup. Apple-only queries skip ISRC providers.
+		if (!result.Value) await Abortable(parent, () => isrc)
+		if (!result.Value && resolvedIsrc && resolvedIsrc !== url.searchParams.get("isrc")) {
+			const retryURL = requestURL(resolvedIsrc, newApple)
+			const candidate = await RequestLyrics<ProviderLyrics>(FetchLyrics, retryURL, headers, parent, false)
+			// Apple may have been queried only in the first pass, which must also have confirmed its miss.
+			if (!candidate.Value && url.searchParams.has("apple_id") && !result.ConfirmedMiss) candidate.ConfirmedMiss = false
+			result = candidate
+		} else if (newApple) {
+			const supplement = requestURL(undefined, newApple)
 			supplement.searchParams.set("lookup", "apple")
-			supplement.searchParams.set("apple_id", matched.id)
-			supplement.searchParams.set("apple_title", matched.title)
-			if (resolvedIsrc) supplement.searchParams.set("isrc", resolvedIsrc)
 			const candidate = await RequestLyrics<ProviderLyrics>(FetchLyrics, supplement, headers, parent, false)
 				.catch((): LyricsLookup<ProviderLyrics> => ({ Value: false }))
-			parent.throwIfAborted()
-			const quality = (lyrics: ProviderLyrics | false) => !lyrics ? 0 : lyrics.Type === "Static" ? 1 : lyrics.Type === "Line" ? 2 : 3
-			if (quality(candidate.Value) > quality(result.Value)) result = candidate
+			if (LyricsQuality(candidate.Value) > LyricsQuality(result.Value)) result = candidate
 			else if (!result.Value && !candidate.ConfirmedMiss) result.ConfirmedMiss = false
-		} else if (!result.Value) {
-			if (resolvedIsrc && url.searchParams.get("isrc") !== resolvedIsrc) {
-				url.searchParams.set("isrc", resolvedIsrc)
-				result = await RequestLyrics<ProviderLyrics>(FetchLyrics, url, headers, parent, false)
-			}
-			if (matched === undefined) result.ConfirmedMiss = false
 		}
+		const missingMetadata = resolvedIsrc === undefined && !url.searchParams.has("isrc")
+		if (!result.Value && (matched === undefined || missingMetadata)) result.ConfirmedMiss = false
 	}
 	parent.throwIfAborted()
 	recentMisses.delete(songId)
@@ -567,17 +587,20 @@ const PrefetchUpcomingLyrics = () => {
 	for (const [id, requestURL] of upcoming) {
 		if (lyricsPrefetches.has(id) || GetRecentMiss(id)) continue
 		const controller = new AbortController()
-		const promise = ProviderLyricsStore.GetItem(id)
-			.catch(() => undefined)
+		// Retain a preview for a future foreground listener without publishing to the current song.
+		let publishInitial!: (lyrics: ProviderLyrics) => void
+		const initial = new Promise<ProviderLyrics>(resolve => { publishInitial = resolve })
+		const cached = ProviderLyricsStore.GetItem(id).catch(() => undefined)
+		const promise = cached
 			.then(stored => {
 				controller.signal.throwIfAborted()
 				if (stored !== undefined) return { Value: stored, ConfirmedMiss: stored === false }
-				return FetchProviderLyrics(id, requestURL, controller.signal, false)
+				return FetchProviderLyrics(id, requestURL, controller.signal, false, publishInitial)
 			})
 			.finally(() => {
 				if (lyricsPrefetches.get(id)?.Controller === controller) lyricsPrefetches.delete(id)
 			})
-		lyricsPrefetches.set(id, { Controller: controller, Promise: promise })
+		lyricsPrefetches.set(id, { Controller: controller, Cached: cached, Initial: initial, Promise: promise })
 		// Background failures are handled here; foreground consumers can still retry.
 		promise.catch(() => undefined)
 	}
@@ -591,6 +614,7 @@ const LoadSongLyrics = (skipCache = false, refresh = false) => {
 	PrefetchUpcomingLyrics()
 	// Remove our prior lyric state
 	HaveSongLyricsLoaded = false, SongLyrics = undefined, SongProviderLyrics = undefined, SongLyricsFromCache = false
+	if (refresh) SongLyricsLoadedSignal.Fire()
 
 	// Check if we can even possibly have lyrics
 	const songAtUpdate = Song
@@ -608,17 +632,27 @@ const LoadSongLyrics = (skipCache = false, refresh = false) => {
 	let confirmedMiss = false
 	let originalLyrics: ProviderLyrics | undefined
 	const lyricsRequestURL = BuildLyricsRequestURL(songAtUpdate.Id, songAtUpdate.Duration)
-		const showInitial = async (lyrics: ProviderLyrics) => {
-			const transformed = await TransformProviderLyrics(lyrics).catch(() => { throw new LyricsLoadError("transform") })
-			if (controller.signal.aborted || Song !== songAtUpdate) return
-			originalLyrics = lyrics; SongProviderLyrics = lyrics; SongLyrics = transformed; HaveSongLyricsLoaded = true; SongLyricsFromCache = false
-			SongLyricsLoadedSignal.Fire()
-		}
+	const prefetch = lyricsPrefetches.get(songAtUpdate.Id)
+	const showInitial = async (lyrics: ProviderLyrics) => {
+		const transformed = await TransformProviderLyrics(lyrics).catch(() => { throw new LyricsLoadError("transform") })
+		if (controller.signal.aborted || Song !== songAtUpdate) return
+		originalLyrics = lyrics
+		SongProviderLyrics = lyrics
+		SongLyrics = transformed
+		HaveSongLyricsLoaded = true
+		SongLyricsFromCache = false
+		SongLyricsLoadedSignal.Fire()
+	}
 	const FetchSongLyrics = async (): Promise<ProviderLyrics | false> => {
-		const prefetch = skipCache ? undefined : lyricsPrefetches.get(songAtUpdate.Id)
 		let lookup = skipCache ? undefined : GetRecentMiss(songAtUpdate.Id)
 		if (!lookup && prefetch) {
-			lookup = await Abortable(controller.signal, () => prefetch.Promise).catch(() => {
+			lookup = await Abortable(controller.signal, async () => {
+				const first = await Promise.race([prefetch.Promise, prefetch.Initial])
+				controller.signal.throwIfAborted()
+				if ("Value" in first) return first
+				await showInitial(first)
+				return prefetch.Promise
+			}).catch(() => {
 				controller.signal.throwIfAborted()
 				return undefined
 			})
@@ -632,7 +666,7 @@ const LoadSongLyrics = (skipCache = false, refresh = false) => {
 	// Now go through the process of loading our lyrics
 	{
 		// First determine if we have our lyrics stored already
-		(skipCache ? Promise.resolve(undefined) : ProviderLyricsStore.GetItem(songAtUpdate.Id))
+		(skipCache ? Promise.resolve(undefined) : prefetch?.Cached ?? ProviderLyricsStore.GetItem(songAtUpdate.Id))
 		.catch(() => undefined)
 		.then(
 			async providerLyrics => {
@@ -644,48 +678,25 @@ const LoadSongLyrics = (skipCache = false, refresh = false) => {
 				return providerLyrics
 			}
 		)
-		.then(
-			(storedProviderLyrics): Promise<[(ProviderLyrics | false), (TransformedLyrics | false | undefined)]> => {
-				if (storedProviderLyrics === false) {
-					return Promise.resolve<[(ProviderLyrics | false), (TransformedLyrics | false | undefined)]>([false, undefined])
-				}
-				return (
-					TransformedLyricsStore.GetItem(songAtUpdate.Id)
-						.catch(() => undefined)
-					.then(storedTransformedLyrics => [storedProviderLyrics, storedTransformedLyrics])
-				)
-			}
-		)
-		.then(
-			([storedProviderLyrics, storedTransformedLyrics]): Promise<TransformedLyrics | undefined> => {
-					if (storedProviderLyrics && storedProviderLyrics === originalLyrics && Song === songAtUpdate && SongLyrics) return Promise.resolve(SongLyrics)
-				if (storedProviderLyrics === false) {
-					return Promise.resolve(undefined)
-				}
-				originalLyrics = storedProviderLyrics
-				// Only reuse the transformed snapshot that belongs to this exact provider response.
-				if ((storedTransformedLyrics === undefined) || (storedTransformedLyrics === false)
-					|| (storedTransformedLyrics.RequestId !== storedProviderLyrics.RequestId)
-					|| (storedTransformedLyrics.LyricsHash !== storedProviderLyrics.LyricsHash)) {
-					return (
-						TransformProviderLyrics(storedProviderLyrics)
-						.catch(() => { throw new LyricsLoadError("transform") })
-						.then(
-							transformedLyrics => {
-								// Save our information
-								TransformedLyricsStore.SetItem(songAtUpdate.Id, transformedLyrics, LyricsCacheExpiration(transformedLyrics))
-								.catch(error => console.warn("Could not cache transformed lyrics", error))
-
-								// Now return our information
-								return transformedLyrics
-							}
-						)
-					)
-				} else {
-					return Promise.resolve(storedTransformedLyrics || undefined)
+		.then(async providerLyrics => {
+			controller.signal.throwIfAborted()
+			if (!providerLyrics || Song !== songAtUpdate) return undefined
+			// The preview may already be the final response. Persist it without a second transform.
+			let transformed = providerLyrics === originalLyrics ? SongLyrics : undefined
+			originalLyrics = providerLyrics
+			if (!transformed && !skipCache) {
+				const snapshot = await TransformedLyricsStore.GetItem(songAtUpdate.Id).catch(() => undefined)
+				controller.signal.throwIfAborted()
+				if (snapshot && snapshot.RequestId === providerLyrics.RequestId && snapshot.LyricsHash === providerLyrics.LyricsHash) {
+					return snapshot
 				}
 			}
-		)
+			transformed ??= await TransformProviderLyrics(providerLyrics).catch(() => { throw new LyricsLoadError("transform") })
+			controller.signal.throwIfAborted()
+			TransformedLyricsStore.SetItem(songAtUpdate.Id, transformed, LyricsCacheExpiration(transformed))
+				.catch(error => console.warn("Could not cache transformed lyrics", error))
+			return transformed
+		})
 		.then(
 			transformedLyrics => {
 				// Make sure we still have the same song active
@@ -720,7 +731,7 @@ const LoadSongLyrics = (skipCache = false, refresh = false) => {
 				console.error(error)
 				EmitMetric("lyrics_load", { durationMs: Math.round(performance.now() - measurementStarted), source: measurementSource, outcome: "failed", lyricsType: "none", reason: LyricsFailureReason(error) })
 
-				SongLyrics = undefined, HaveSongLyricsLoaded = true
+					SongLyrics = undefined, SongProviderLyrics = undefined, SongLyricsFromCache = false, HaveSongLyricsLoaded = true
 				SongLyricsLoadedSignal.Fire()
 			}
 		)
@@ -741,8 +752,8 @@ OnSpotifyReady.then(
 			This is so we don't pollute the console with faulty errors/warnings
 			about duplicate requests being sent around the same time.
 		*/
-		{
-			// Reset any pending requests
+			if (SpotifyRequestBuilder) {
+				// Reset any pending requests
 			SpotifyRequestBuilder.resetPendingRequests()
 
 			// Create our override
@@ -993,7 +1004,6 @@ OnSpotifyReady.then(
 			type SyncedPosition = ({ StartedSyncAt?: number; Position: number; })
 			let syncedPosition: (SyncedPosition | undefined)
 			let runFrame: (() => void) | undefined
-			let lastPausedPosition: number | undefined
 			const positionController = new AbortController()
 			PlayerMaid.Give(() => positionController.abort())
 			let positionRevision = 0
@@ -1002,22 +1012,20 @@ OnSpotifyReady.then(
 			let canSyncNonLocalTimestamp = (IsPlaying ? syncTimings.length : 0)
 			const resetPositionSync = () => {
 				positionRevision++
-				lastPausedPosition = undefined
 				syncedPosition = undefined
 				canSyncNonLocalTimestamp = IsPlaying ? syncTimings.length : 0
 				PlayerMaid.Clean("Timestep")
+				PlayerMaid.Clean("TimestampPositionSync")
 				if (IsPlaying) runFrame?.()
+				void RequestPositionSync()
 			}
-				PlayerMaid.Give(SongChangedSignal.Connect(() => {
-					resetPositionSync()
-					PlayerMaid.Clean("TimestampPositionSync")
-					void RequestPositionSync()
-				}))
-			PlayerMaid.Give(IsPlayingChangedSignal.Connect(() => {
-                    resetPositionSync()
-                    PlayerMaid.Clean("TimestampPositionSync")
-                    void RequestPositionSync()
-                }))
+			PlayerMaid.Give(SongChangedSignal.Connect(resetPositionSync))
+			PlayerMaid.Give(IsPlayingChangedSignal.Connect(resetPositionSync))
+			PlayerMaid.Give(PausedSeekSignal.Connect(() => {
+				// A paused player can accept a seek without publishing a position update.
+				// Recheck the last preview once, using the same timer cancelled by song/play changes.
+				PlayerMaid.Give(Timeout(0.75, () => void RequestPositionSync()), "TimestampPositionSync")
+			}))
 
 			const RequestPositionSync = async () => {
 				if (positionController.signal.aborted) return
@@ -1036,13 +1044,13 @@ OnSpotifyReady.then(
 					// after the async resync; otherwise its latency gets counted twice.
 					const sampledAt = performance.now()
 					const state = SpotifyPlatform.PlayerAPI._state
-					const position = state.positionAsOfTimestamp + (IsPlaying ? Date.now() - state.timestamp : 0)
+					const position = state?.positionAsOfTimestamp + (IsPlaying ? Date.now() - state?.timestamp : 0)
 					if (!Number.isFinite(position)) throw new Error("Playback position unavailable")
 					syncedPosition = IsPlaying ? { StartedSyncAt: sampledAt, Position: position } : { Position: position }
 					if (!IsPlaying) runFrame?.()
 					if (isLocallyPlaying === false) canSyncNonLocalTimestamp = Math.max(0, canSyncNonLocalTimestamp - 1)
 					nextSyncDelay = isLocallyPlaying || canSyncNonLocalTimestamp === 0
-						? 1 / 30 : syncTimings[syncTimings.length - canSyncNonLocalTimestamp]
+							? 1 : syncTimings[syncTimings.length - canSyncNonLocalTimestamp]
 				} catch { /* Playback may disconnect temporarily; retry while frames continue. */ }
 				finally {
 					scope.Destroy()
@@ -1094,10 +1102,7 @@ OnSpotifyReady.then(
 						} else {
 							newTimestamp = syncedTimestamp, fireDeltaTime = 0
 						}
-					} else if (
-						(syncedTimestamp !== undefined)
-						&& (Math.abs(syncedTimestamp - Timestamp) > 0.05)
-					) {
+					} else if (syncedTimestamp !== undefined && syncedTimestamp !== Timestamp) {
 						newTimestamp = syncedTimestamp, fireDeltaTime = 0
 					}
 
@@ -1116,15 +1121,25 @@ OnSpotifyReady.then(
 			}
 			runFrame = () => { lastUpdatedAt = performance.now(); Update() }
 
+			const onPositionUpdate = () => {
+				const state = SpotifyPlatform.PlayerAPI._state
+				const position = state?.positionAsOfTimestamp
+				if (!Number.isFinite(position)) return
+				if (!IsPlaying) {
+					if (position / 1000 !== Timestamp) void RequestPositionSync()
+					return
+				}
+				if (SpotifyPlatform.PlaybackAPI._isLocal && Math.abs(position + Date.now() - state.timestamp - Timestamp * 1000) > 150) {
+					PlayerMaid.Clean("TimestampPositionSync")
+					void RequestPositionSync()
+				}
+			}
+			SpotifyPlatform.PlayerAPI._events.addListener("update", onPositionUpdate)
+			PlayerMaid.Give(() => SpotifyPlatform.PlayerAPI._events.removeListener("update", onPositionUpdate))
+
 			// Rendering must start even if the first remote sync fails or hangs.
-                const onPositionUpdate = () => {
-                  const position = SpotifyPlatform.PlayerAPI._state.positionAsOfTimestamp
-                  if (!IsPlaying && position !== lastPausedPosition) { lastPausedPosition = position; void RequestPositionSync() }
-                }
-                SpotifyPlatform.PlayerAPI._events.addListener("update", onPositionUpdate)
-                PlayerMaid.Give(() => SpotifyPlatform.PlayerAPI._events.removeListener("update", onPositionUpdate))
-                void RequestPositionSync()
-                Update()
+			void RequestPositionSync()
+			Update()
 		}
 	}
 )

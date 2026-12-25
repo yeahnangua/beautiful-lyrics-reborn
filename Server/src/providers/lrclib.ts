@@ -87,8 +87,8 @@ function createLrclibProviderImplementation(fetchImpl: FetchLike = fetch): Lrcli
       }
       const candidates = records.filter(record => matches(record, track));
       candidates.sort((a, b) => Number(!!b.syncedLyrics) - Number(!!a.syncedLyrics)
-        || Number(normalize(b.albumName ?? "") === normalize(track.album ?? "")) - Number(normalize(a.albumName ?? "") === normalize(track.album ?? ""))
-        || Math.abs((a.duration ?? 0) - (track.durationSeconds ?? 0)) - Math.abs((b.duration ?? 0) - (track.durationSeconds ?? 0)));
+        || (track.album ? Number(normalize(b.albumName ?? "") === normalize(track.album)) - Number(normalize(a.albumName ?? "") === normalize(track.album)) : 0)
+        || (track.durationSeconds === undefined ? 0 : Math.abs((a.duration ?? 0) - track.durationSeconds) - Math.abs((b.duration ?? 0) - track.durationSeconds)));
       recordUpstreamResult(context, { resultCount: records.length, matchedCount: candidates.length, result: candidates.length ? "matched" : records.length ? "no_match" : "no_results" });
       let fallback: BeautifulLyrics | undefined;
       for (const record of candidates) {

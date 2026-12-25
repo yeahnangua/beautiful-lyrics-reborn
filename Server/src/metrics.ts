@@ -61,7 +61,7 @@ export function validateEvents(input: unknown): ClientEvent[] {
 export async function metricsResponse(request: Request, env: MetricsEnv): Promise<Response> {
   if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
   if (request.method !== "POST") return new Response("Method not allowed", { status: 405, headers: cors });
-  if (!env.METRICS) return new Response("Metrics unavailable", { status: 503, headers: cors });
+  if (!env.METRICS || !env.METRICS_LIMITER) return new Response("Metrics unavailable", { status: 503, headers: cors });
   if (!request.headers.get("Content-Type")?.toLowerCase().startsWith("application/json")) return new Response("Expected JSON", { status: 415, headers: cors });
   if (env.METRICS_LIMITER) {
     try {

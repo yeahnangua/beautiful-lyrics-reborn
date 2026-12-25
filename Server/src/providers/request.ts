@@ -14,6 +14,7 @@ export const abortable = <T>(operation: () => Promise<T>, signal: AbortSignal): 
 export function requestScope(milliseconds: number, context: RequestContext = {}) {
   const scope = CreateAbortScope(milliseconds, { Signal: context.signal, Deadline: context.deadline });
   return {
+    ...(context.spicyLyricsKey ? { spicyLyricsKey: context.spicyLyricsKey } : {}),
     ...(context.scheduler ? { scheduler: context.scheduler } : {}),
     ...(context.diagnostics ? { diagnostics: context.diagnostics } : {}),
     ...(context.trace ? { trace: context.trace } : {}),
@@ -97,7 +98,7 @@ export function contextFetch(fetchImpl: typeof fetch, context: RequestContext = 
         const inputHeaders = init?.headers ?? (input instanceof Request ? input.headers : undefined);
         const headers = options.preserveUserAgent ? new Headers(inputHeaders) : WithUserAgent(inputHeaders);
         event.requested = true;
-        const response = await fetchImpl(input, { ...init, headers, signal: scope.signal });
+        const response = await fetchImpl(input, { redirect: "manual", ...init, headers, signal: scope.signal });
         if (scope.signal.aborted) await response.body?.cancel().catch(() => {});
         scope.signal.throwIfAborted();
         event.status = response.status;

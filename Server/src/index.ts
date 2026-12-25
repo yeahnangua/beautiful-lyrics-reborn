@@ -20,7 +20,7 @@ import type { BeautifulLyrics, SpotifyClientContext, TrackMetadata } from "./typ
 import { dashboardHtml } from "./dashboard";
 import { cacheIdentity, cacheStatus, createOriginRequest, originBudgetMs, readOriginResponse, LyricsCacheError, type OriginBinding, type OriginContext } from "./cache";
 import { clientNetwork, validateLyricsInput } from "./request-boundaries";
-import { cachedStatistics } from "./statistics-cache";
+import { cachedStatistics, statisticsDays } from "./statistics-cache";
 import { createLyricsOrigin, keepAlive } from "./lyrics-origin";
 import { Abortable, CreateAbortScope } from "../../Universal/Modules/Async";
 import { lyricsCacheVersion } from "./cache-version";
@@ -143,6 +143,7 @@ function extractTrackMetadata(url: URL, trackId: string): TrackMetadata | undefi
 export type WorkerEnv = FeedbackEnv & MetricsEnv & LyricsAuthEnv & {
   STATS_LIMITER?: RateLimit;
   LYRICS_POLICY_LIMITER?: RateLimit;
+  LYRICS_REFRESH_LIMITER?: RateLimit;
   RELEASE_ASSETS?: Fetcher;
   STATS?: AnalyticsEngineDataset;
   STATS_ACCOUNT_ID?: string;
@@ -161,8 +162,7 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
     return new Response("Stats not configured", { status: 503, headers: corsHeaders });
   }
 
-  const requestedDays = Number(url.searchParams.get("days"));
-  const days = Number.isFinite(requestedDays) && requestedDays > 0 ? Math.min(90, Math.max(1, Math.floor(requestedDays))) : 30;
+  const days = statisticsDays(url);
   const sql = `SELECT blob1 AS outcome, sum(_sample_interval) AS n
     FROM lyrics_outcomes
     WHERE timestamp > NOW() - INTERVAL '${days}' DAY
@@ -201,8 +201,9 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
     ])
   );
 
-  const result = jsonResponse({ days, total, ...stats, metrics: await detailed });
-  result.headers.set("Cache-Control", "no-store");
+  const metrics = await detailed;
+  const result = jsonResponse({ days, total, ...stats, metrics });
+  result.headers.set("Cache-Control", metrics.available ? "public, max-age=600" : "no-store");
   return result;
 }
 
@@ -245,7 +246,8 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
         catch { return new Response("Invalid track ID", { status: 400, headers }); }
         if (!validSpotifyId(spotifyId)) return new Response("Invalid track ID", { status: 400, headers });
         try {
-          if (env.LYRICS_POLICY_LIMITER && !(await env.LYRICS_POLICY_LIMITER.limit({ key: clientNetwork(request) })).success) {
+          if (!env.LYRICS_POLICY_LIMITER) throw new Error("Missing source policy limiter");
+          if (!(await env.LYRICS_POLICY_LIMITER.limit({ key: clientNetwork(request) })).success) {
             return new Response("Rate limited", { status: 429, headers: { ...headers, "Retry-After": "60" } });
           }
           if (!env.FEEDBACK_DB) throw new Error("Missing source policy database");
@@ -282,9 +284,6 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
 
       try { validateLyricsInput(request, url); }
       catch { return new Response("Invalid lyrics request metadata", { status: 400, headers: lyricsResponseHeaders }); }
-      const authorized = await auth.authorize(request, env);
-      if (authorized instanceof Response) return authorized;
-      const { accessToken } = authorized;
 
       const trackIdMatch = routeMatch[1];
       if (trackIdMatch === undefined) {
@@ -298,6 +297,9 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
       try { trackId = decodeURIComponent(trackIdMatch); }
       catch { return new Response("Invalid track ID", { status: 400, headers: lyricsResponseHeaders }); }
       if (!/^[a-zA-Z0-9]+$/.test(trackId) || trackId.length > 100) return new Response("Invalid track ID", { status: 400, headers: lyricsResponseHeaders });
+      const authorized = await auth.authorize(request, env);
+      if (authorized instanceof Response) return authorized;
+      const { accessToken } = authorized;
       const metadata = extractTrackMetadata(url, trackId);
       const started = Date.now();
       const diagnostics: RequestDiagnostics = {
@@ -374,9 +376,12 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
               if (rawStatus) diagnostics.edgeCacheStatus = rawStatus;
               diagnostics.originRunId = entry.originRunId;
               diagnostics.cacheGeneratedAt = new Date(entry.generatedAt).toISOString();
-              if (!bypass && status === "hit" && entry.outcome === "none" && url.searchParams.get("refresh") === "1") {
-                refreshingEmpty = true;
-                continue;
+              if (!bypass && status === "hit" && entry.outcome === "none" && url.searchParams.get("refresh") === "1"
+                && Date.now() - entry.generatedAt >= 60_000) {
+                // The limiter keeps repeated misses from defeating the cooldown.
+                // If the binding fails, serve the negative cache without bypassing.
+                const allowed = await Promise.resolve().then(() => env.LYRICS_REFRESH_LIMITER?.limit({ key: trackId })).catch(() => ({ success: false }));
+                if (allowed?.success) { refreshingEmpty = true; continue; }
               }
               diagnostics.outcome = entry.outcome;
               confirmedNone = entry.outcome === "none" && entry.expiresAt !== undefined;

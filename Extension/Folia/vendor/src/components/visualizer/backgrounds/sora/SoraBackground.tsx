@@ -1,6 +1,5 @@
 import React, { useEffect, useRef } from 'react';
 import type { MotionValue } from 'framer-motion';
-import * as twgl from 'twgl.js';
 import { Theme } from '../../../../types';
 import { parseColorChannels } from '../../../../utils/colorMix';
 import { useBlendedColors } from '../useBlendedColors';
@@ -132,13 +131,30 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const gl = twgl.getContext(canvas, { alpha: false, depth: false, antialias: false });
+    const gl = canvas.getContext('webgl', { alpha: false, depth: false, antialias: false });
     if (!gl) return;
-
-    const programInfo = twgl.createProgramInfo(gl, [VERTEX_SHADER, FRAGMENT_SHADER], (err) => {
-      console.error("SoraBackground twgl program error:", err);
-    });
-    if (!programInfo) return;
+    const shaders: WebGLShader[] = [];
+    const program = gl.createProgram();
+    const buffer = gl.createBuffer();
+    const dispose = () => {
+      gl.deleteBuffer(buffer); gl.deleteProgram(program);
+      shaders.forEach(shader => gl.deleteShader(shader));
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    };
+    try {
+      if (!program || !buffer) throw Error('Sora GPU allocation failed');
+      for (const [type, source] of [[gl.VERTEX_SHADER, VERTEX_SHADER], [gl.FRAGMENT_SHADER, FRAGMENT_SHADER]] as const) {
+        const shader = gl.createShader(type);
+        if (!shader) throw Error('Sora shader allocation failed');
+        shaders.push(shader); gl.shaderSource(shader, source); gl.compileShader(shader);
+        if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error('Sora shader compilation failed');
+        gl.attachShader(program, shader);
+      }
+      gl.linkProgram(program);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw Error('Sora program linking failed');
+    } catch (error) { dispose(); throw error; }
+    const uniforms = Object.fromEntries(['u_resolution', 'u_time', 'u_particle_color', 'u_particle_accent_color']
+      .map(name => [name, gl.getUniformLocation(program!, name)]));
 
     // Create an array of particle indices
     const indices = new Float32Array(PARTICLE_COUNT);
@@ -146,10 +162,11 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
       indices[i] = i;
     }
 
-    const arrays = {
-      a_index: { numComponents: 1, data: indices }
-    };
-    const bufferInfo = twgl.createBufferInfoFromArrays(gl, arrays);
+    gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+    const index = gl.getAttribLocation(program!, 'a_index');
+    gl.enableVertexAttribArray(index); gl.vertexAttribPointer(index, 1, gl.FLOAT, false, 0, 0);
 
     let lastTimestamp: number | null = null;
 
@@ -168,7 +185,8 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
       }
       lastTimestamp = pausedRef.current ? null : now;
 
-      twgl.resizeCanvasToDisplaySize(canvas);
+      const width = Math.max(1, canvas.clientWidth), height = Math.max(1, canvas.clientHeight);
+      if (canvas.width !== width || canvas.height !== height) { canvas.width = width; canvas.height = height; }
       gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
 
       // Clear background
@@ -180,18 +198,11 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-      const uniforms = {
-        u_resolution: [gl.canvas.width, gl.canvas.height],
-        u_time: timeRef.current,
-        u_particle_color: particleColorRef.current,
-        u_particle_accent_color: particleAccentColorRef.current,
-      };
-
-      gl.useProgram(programInfo.program);
-      twgl.setBuffersAndAttributes(gl, programInfo, bufferInfo);
-      twgl.setUniforms(programInfo, uniforms);
-
-      twgl.drawBufferInfo(gl, bufferInfo, gl.POINTS);
+      gl.uniform2f(uniforms.u_resolution, gl.canvas.width, gl.canvas.height);
+      gl.uniform1f(uniforms.u_time, timeRef.current);
+      gl.uniform3fv(uniforms.u_particle_color, particleColorRef.current);
+      gl.uniform3fv(uniforms.u_particle_accent_color, particleAccentColorRef.current);
+      gl.drawArrays(gl.POINTS, 0, PARTICLE_COUNT);
 
       if (!pausedRef.current) invalidate();
     };
@@ -208,10 +219,7 @@ const SoraBackground: React.FC<SoraBackgroundProps> = ({ theme, isDaylight, paus
         cancelAnimationFrame(animationRef.current);
         animationRef.current = null;
       }
-      gl.deleteProgram(programInfo.program);
-      if (bufferInfo.attribs && bufferInfo.attribs.a_index && bufferInfo.attribs.a_index.buffer) {
-          gl.deleteBuffer(bufferInfo.attribs.a_index.buffer);
-      }
+      dispose();
     };
   }, []);
 

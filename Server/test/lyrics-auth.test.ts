@@ -161,7 +161,7 @@ describe("lyrics authorization gate", () => {
     expect(prepare).not.toHaveBeenCalled();
     expect(getLyrics).not.toHaveBeenCalled();
     expect(fixture.env.LYRICS_TOKEN_LIMITER.limit).not.toHaveBeenCalled();
-    expect(fixture.env.LYRICS_IP_LIMITER.limit).not.toHaveBeenCalled();
+    expect(fixture.env.LYRICS_IP_LIMITER.limit).toHaveBeenCalled();
   });
 
   it.each(["LYRICS_SESSION_SECRET", "LYRICS_SESSION_LIMITER", "LYRICS_TOKEN_LIMITER", "LYRICS_IP_LIMITER"] as const)("fails closed when %s is missing", async binding => {
@@ -234,4 +234,13 @@ describe("lyrics authorization gate", () => {
     expect(await response.text()).toBe("");
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
   });
+});
+
+it('rejects non-ASCII bearer credentials before any upstream request', async () => {
+  const fetcher = vi.fn();
+  const auth = createLyricsAuth(fetcher);
+  const request = new Request('https://lyrics.test/auth/lyrics-session', { method: 'POST', headers: { Authorization: 'Bearer caf\u00e9', ...spotifyClientHeaders } });
+  const fixture = await lyricsAuthFixture();
+  expect((await auth.session(request, fixture.env)).status).toBe(401);
+  expect(fetcher).not.toHaveBeenCalled();
 });

@@ -1,4 +1,7 @@
 import { test, expect } from '@playwright/test';
+import { serveAssets } from './renderer-assets';
+
+test.beforeEach(serveAssets);
 
 // All modes run against the bundled original renderer rather than mocked components.
 const modes = ['classic','cadenza','partita','cappella','tilt','claddagh','monet','diorama','pendolo','sonnet','tempera','lumiere','still','nebbia','hanabi','machi','metaphor'];
@@ -112,6 +115,9 @@ test('five backgrounds, display preferences, offset controls and rendering fallb
   await page.locator('canvas').first().evaluate(node=>node.dispatchEvent(new Event('webglcontextlost',{cancelable:true})));
   await expect(page.locator('.folia-app')).toHaveAttribute('data-mode','still');
   await expect(page.getByRole('alert')).toContainText('Showing Still');
+  await page.evaluate(() => (window as any).testFolia.update({ key: 'spotify:track:recovered' }));
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.locator('.folia-app')).toHaveAttribute('data-mode', 'classic');
   await expect(page.getByRole('button',{name:'Pause',exact:true}).first()).toBeVisible();
 });
 test('subtitles are off by default, all 17 modes are available, and saved preferences are respected',async({page})=>{

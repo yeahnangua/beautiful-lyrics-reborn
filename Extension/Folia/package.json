@@ -22,7 +22,6 @@
     "@paper-design/shaders": "0.0.80",
     "@paper-design/shaders-react": "0.0.80",
     "@chenglou/pretext": "0.0.9",
-    "twgl.js": "7.0.0",
     "i18next": "26.4.2",
     "react-i18next": "17.0.15"
   },

@@ -18,7 +18,7 @@ type DestroyedSignal = (() => void)
 type Item = (
 	Giveable
 	| Scheduled
-	| MutationObserver | ResizeObserver
+	| MutationObserver | ResizeObserver | IntersectionObserver
 	| Element
 	| Signal<CallbackDefinition> | Connection
 	| Callback
@@ -79,7 +79,9 @@ class Maid implements Giveable {
 			item.Destroy()
 		} else if (IsScheduled(item)) {
 			Cancel(item)
-		} else if ((item instanceof MutationObserver) || (item instanceof ResizeObserver)) {
+		} else if ((typeof MutationObserver !== "undefined" && item instanceof MutationObserver)
+			|| (typeof ResizeObserver !== "undefined" && item instanceof ResizeObserver)
+			|| (typeof IntersectionObserver !== "undefined" && item instanceof IntersectionObserver)) {
 			item.disconnect()
 		} else if (IsConnection(item)) {
 			item.Disconnect()

@@ -91,6 +91,7 @@ export type SpotifyClientContext = {
 };
 
 export type RequestContext = {
+  spicyLyricsKey?: string;
   scheduler?: import("./providers/request-scheduler").RequestScheduler;
   sourceBlocks?: readonly SourceBlock[];
   signal?: AbortSignal;

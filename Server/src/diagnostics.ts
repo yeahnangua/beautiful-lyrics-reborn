@@ -100,6 +100,12 @@ const diagnosticBatchSize = 1000;
 
 export async function cleanupFeedback(db: D1Database | undefined, now = Date.now()): Promise<void> {
   if (!db) return;
+  // Short-lived counters must not compete with the bounded historical log cleanup.
+  await db.batch([
+    db.prepare("DELETE FROM rate_limits WHERE minute < ?").bind(Math.floor(now / 60000) - 2),
+    db.prepare("DELETE FROM diagnostic_daily_budget WHERE substr(day,-10) < ?")
+      .bind(new Date(now - 7 * 86400_000).toISOString().slice(0, 10))
+  ]);
   const requestCutoff = new Date(now - 14 * 86400_000).toISOString();
   const reportCutoff = new Date(now - 365 * 86400_000).toISOString();
   const day = "cleanup:" + new Date(now).toISOString().slice(0, 10);
@@ -120,9 +126,6 @@ export async function cleanupFeedback(db: D1Database | undefined, now = Date.now
     db.prepare(`DELETE FROM lyric_reports WHERE ${hasBudget} AND id IN (
       SELECT id FROM lyric_reports WHERE created_at < ? ORDER BY created_at,id LIMIT 100)`)
       .bind(day, cleanupBatchesPerDay, reportCutoff),
-    db.prepare(`DELETE FROM rate_limits WHERE ${hasBudget} AND (key,minute) IN (
-      SELECT key,minute FROM rate_limits WHERE minute < ? LIMIT 1000)`)
-      .bind(day, cleanupBatchesPerDay, Math.floor(now / 60000) - 2),
     db.prepare(`DELETE FROM admin_sessions WHERE ${hasBudget} AND id IN (
       SELECT id FROM admin_sessions WHERE expires < ? LIMIT 100)`)
       .bind(day, cleanupBatchesPerDay, now),

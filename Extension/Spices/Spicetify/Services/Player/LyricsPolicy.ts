@@ -15,10 +15,10 @@ export const IsCachedLyricsBlocked = (lyrics: CachedLyrics, blocks: readonly Sou
 const pendingPolicies = new Map<string, Promise<SourceBlock[]>>()
 export const ShouldRefreshCachedLyrics = async (spotifyId: string, lyrics: CachedLyrics, parent: AbortSignal): Promise<boolean> => {
   parent.throwIfAborted()
-  const scope = CreateAbortScope(2000)
   try {
     let pending = pendingPolicies.get(spotifyId)
     if (!pending) {
+      const scope = CreateAbortScope(2000)
       pending = Abortable(scope.Signal, async () => {
       const response = await fetch(`https://lyrics.txw.qzz.io/lyrics-policy/${encodeURIComponent(spotifyId)}`, {
         cache: "no-store", signal: scope.Signal
@@ -41,7 +41,6 @@ export const ShouldRefreshCachedLyrics = async (spotifyId: string, lyrics: Cache
     // Preserve offline playback and compatibility with older servers.
     return false
   } finally {
-    if (!pendingPolicies.has(spotifyId)) scope.Destroy()
     parent.throwIfAborted()
   }
 }

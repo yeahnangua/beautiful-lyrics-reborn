@@ -179,6 +179,10 @@ describe("Better Lyrics and Unison service integration", () => {
       { sourceBlocks: [{ provider: "betterlyrics", lyricsType: "Syllable" }] });
     expect(result).toMatchObject({ Type: "Line", Source: { Provider: "betterlyrics" } });
     expect(providers.betterlyrics.getLyrics).toHaveBeenCalledTimes(1);
+    expect(providers.spotify.getLyrics).not.toHaveBeenCalled();
+    expect(providers.lrclib.getLyrics).not.toHaveBeenCalled();
+    expect(providers.kugou.getLineLyrics).not.toHaveBeenCalled();
+    expect(providers.betterlyrics.getKugouLyrics).not.toHaveBeenCalled();
   });
   it("uses Better Lyrics KuGou as a line fallback when the word endpoints fail", async () => {
     const providers = sources();
@@ -650,6 +654,7 @@ describe("lyrics service", () => {
       await vi.advanceTimersByTimeAsync(1);
       await expect(request).resolves.toEqual(contentEqual(spotifyLyrics));
       expect(providers.qqmusic.getSyllableLyrics).toHaveBeenCalled();
+      expect(providers.kugou.getLineLyrics).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -1030,6 +1035,42 @@ describe("bounded quality phases", () => {
   const plain = { Type: "Static" as const, Lines: [{ Text: "plain" }] };
   const lineLyrics = { Type: "Line" as const, StartTime: 1, EndTime: 2,
     Content: [{ Type: "Vocal" as const, Text: "line", StartTime: 1, EndTime: 2, OppositeAligned: false }] };
+  it.each([true, false])("skips line probes when a saved line is waiting for words (words found: %s)", async found => {
+    vi.useFakeTimers();
+    try {
+      const p = createProviders();
+      vi.mocked(p.lrcred.getLyrics).mockResolvedValue(lineLyrics);
+      vi.mocked(p.spicylyrics.getLyrics).mockImplementation(() => new Promise(resolve =>
+        setTimeout(() => resolve(found ? wordLyrics("word") : undefined), 3000)));
+      const result = createLyricsService(p).getLyrics("track", "token", track);
+      let settled = false;
+      void result.then(() => { settled = true; });
+      await vi.advanceTimersByTimeAsync(2999);
+      expect(settled).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      expect((await result)?.Source?.Provider).toBe(found ? "spicylyrics" : "lrc.red");
+      expect(p.spotify.getLyrics).not.toHaveBeenCalled();
+      expect(p.lrclib.getLyrics).not.toHaveBeenCalled();
+      expect(p.kugou.getLineLyrics).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
+  it("prefers a saved line over a completed probe and cancels the remaining probe", async () => {
+    vi.useFakeTimers();
+    try {
+      const p = createProviders();
+      vi.mocked(p.lrcred.getLyrics).mockImplementation(() => new Promise(resolve => setTimeout(() => resolve(lineLyrics), 2500)));
+      vi.mocked(p.spotify.getLyrics).mockResolvedValue(lineLyrics);
+      vi.mocked(p.lrclib.getLyrics).mockReturnValue(new Promise(() => {}));
+      const result = createLyricsService(p).getLyrics("track", "token", track);
+      await vi.advanceTimersByTimeAsync(2500);
+      expect((await result)?.Source?.Provider).toBe("lrc.red");
+      expect(p.spotify.getLyrics).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(p.lrclib.getLyrics).mock.calls[0]![1]?.signal?.aborted).toBe(true);
+      expect(p.kugou.getLineLyrics).not.toHaveBeenCalled();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally { vi.useRealTimers(); }
+  });
   it("holds an early static result until a later syllable result arrives", async () => {
     vi.useFakeTimers();
     try {

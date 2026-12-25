@@ -16,7 +16,7 @@ async function payload(base,item){
 }
 async function verify(){
  const files=[expected,expected.fullscreen,...Object.values(expected.fullscreen?.assets??{})].filter(Boolean);
- if(cdnOnly){for(const item of files)await payload(cdn,item);return}
+ if(cdnOnly){if(!assetsOnly){const pointer=await get(new URL('latest.json',cdn));assert.deepEqual(await pointer.json(),expected)}for(const item of files)await payload(cdn,item);return}
  for(const host of hosts){
   for(const prefix of ['/Release/','/extension/']){
    const base=new URL(prefix,host);

@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
+import { isReleaseFile } from './ReleaseFiles.mjs';
 const root=fileURLToPath(new URL('../../',import.meta.url));
 const run=args=>spawnSync('git',args,{cwd:root,encoding:'utf8'});
 const remote=run(['ls-remote','--heads','origin','releases']);
@@ -15,7 +16,7 @@ if(remote.stdout.trim()){
  if(files.status!==0)throw Error('Cannot list published assets');
  await mkdir(join(root,directory),{recursive:true});
  for(const file of files.stdout.trim().split('\n')){
-  if(!/^Extension\/Builds\/Release\/beautiful-lyrics-reborn(?:-fullscreen|-nebbia|-cappella)?\.[a-f0-9]{16}\.(?:mjs|json)$/.test(file))continue;
+  if (!file.startsWith(directory + '/') || !isReleaseFile(file.slice(directory.length + 1))) continue;
   const blob=spawnSync('git',['show','origin/releases:'+file],{cwd:root,maxBuffer:30*1024*1024});
   if(blob.status!==0)throw Error('Cannot restore '+file);
   await writeFile(join(root,file),blob.stdout);

@@ -280,3 +280,20 @@ export interface VisualizerEntryModule {
 }
 
 export const defineVisualizer = (entry: VisualizerRegistryEntry) => entry;
+
+// React.lazy retains rejections. Scope its component instances to one error
+// boundary so a retry can load the same renderer again after a mirror outage.
+export const RendererAttempt = React.createContext<object>({});
+
+export function lazyRenderer<Props extends object>(load: () => Promise<{ default: React.ComponentType<Props> }>) {
+    const attempts = new WeakMap<object, React.ComponentType<Props>>();
+    return function Renderer(props: Props) {
+        const attempt = React.useContext(RendererAttempt);
+        let component = attempts.get(attempt);
+        if (!component) {
+            component = React.lazy(load);
+            attempts.set(attempt, component);
+        }
+        return React.createElement(component, props);
+    };
+}

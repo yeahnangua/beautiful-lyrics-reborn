@@ -57,8 +57,8 @@ function Progress({ time, duration, disabled, seek }: { time: MotionValue<number
     update(time.get()); return time.on('change', update);
   }, [time, duration]);
   return <div className="folia-progress"><span ref={label}>{timeText(time.get())}</span><input ref={range} type="range" aria-label={t('seek')} min={0} max={Math.max(0.01, duration)} step={0.01} disabled={disabled}
-    defaultValue={time.get()} onPointerDown={() => { dragging.current = true; }} onPointerUp={event => { dragging.current = false; seek(Number(event.currentTarget.value)); }}
-    onPointerCancel={() => { dragging.current = false; }} onChange={event => { if (label.current) label.current.textContent = timeText(Number(event.target.value)); }}
+    defaultValue={time.get()} onPointerDown={event => { dragging.current = true; event.currentTarget.setPointerCapture(event.pointerId); }} onPointerUp={event => { dragging.current = false; seek(Number(event.currentTarget.value)); event.currentTarget.releasePointerCapture(event.pointerId); }}
+    onPointerCancel={() => { dragging.current = false; }} onLostPointerCapture={() => { dragging.current = false; }} onChange={event => { if (label.current) label.current.textContent = timeText(Number(event.target.value)); }}
     onKeyUp={event => { if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown'].includes(event.key)) seek(Number(event.currentTarget.value)); }}
     onBlur={event => { if (dragging.current) { dragging.current = false; seek(Number(event.currentTarget.value)); } }} /><span>{timeText(duration)}</span></div>;
 }

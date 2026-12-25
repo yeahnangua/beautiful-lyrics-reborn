@@ -16,6 +16,7 @@ describe('anonymous metrics',()=>{
   env.METRICS_LIMITER.limit.mockResolvedValue({success:true});expect((await metricsResponse(request('x'.repeat(16385)),env)).status).toBe(413);
   expect((await metricsResponse(request('invalid'),env)).status).toBe(400);
   expect((await metricsResponse(request(),{})).status).toBe(503);
+  expect((await metricsResponse(request(),{METRICS:env.METRICS})).status).toBe(503);
  });
  it('records cancelled/blocked separately and adopts only explicitly selected attempt',()=>{
   const writeDataPoint=vi.fn(),record:RequestDiagnostics={id:'secret',track:{id:'secret',name:'secret',artists:['secret']},startedAt:'date',durationMs:100,outcome:'success',attempts:[

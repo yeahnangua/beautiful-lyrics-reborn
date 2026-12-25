@@ -16,12 +16,6 @@ import type {
   TrackMetadata
 } from "../types";
 
-// The Spicy Lyrics key is a Worker secret; it never travels with the client request.
-let apiKey: string | undefined;
-export function setSpicyLyricsApiKey(key: string | undefined): void {
-  apiKey = key;
-}
-
 const lyricsUrl = "https://api.spicylyrics.org/v1/lyrics/";
 
 type SpicyEnvelope = { Body?: unknown };
@@ -171,8 +165,8 @@ function createSpicyLyricsProviderImplementation(fetchImpl: typeof fetch): Spicy
   return {
     async getLyrics(track: TrackMetadata): Promise<BeautifulLyrics | undefined> {
       if (track.id.length === 0) return undefined;
-      const key = apiKey;
       const context = getFetchContext(fetchImpl);
+      const key = context.spicyLyricsKey;
       if (key === undefined || key.length === 0) {
         if (context.trace) context.trace.reason = "not_configured";
         return undefined;

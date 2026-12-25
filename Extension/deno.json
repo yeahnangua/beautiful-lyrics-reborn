@@ -2,6 +2,8 @@
 	"nodeModulesDir": "auto",
 
 	"tasks": {
+		"test:unit": "node --test Tests/*.test.mjs",
+		"test:artifacts": "node --test Tests/Artifacts/*.test.mjs",
 		"test": "deno run --allow-read --allow-run --allow-net --allow-env --allow-write ./Tasks/Test.ts",
 		"offline": "deno run --allow-read --allow-run --allow-net --allow-env --allow-write ./Tasks/BuildOffline.ts",
 		"release": "deno run --allow-read --allow-run --allow-net --allow-env --allow-write ./Tasks/BuildRelease.ts"

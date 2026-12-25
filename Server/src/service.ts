@@ -19,7 +19,9 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
   return {
     async getLyrics(trackId, accessToken, suppliedTrackMetadata, clientContext, context = {}) {
       context = { ...context, scheduler: context.scheduler ?? new RequestScheduler() };
-      const available = new Map<string, BeautifulLyrics>();
+      const staticLyrics = new Map<string, BeautifulLyrics>();
+      let savedLine: Candidate | undefined;
+      let lineProbe: { scope: ReturnType<typeof requestScope>; spotify: Promise<Candidate>; lrclib?: Promise<Candidate> } | undefined;
       let metadata = suppliedTrackMetadata;
       const blocks = context.sourceBlocks ?? [];
       const finish = (result: Candidate | undefined) => {
@@ -65,8 +67,13 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
             attempt.blockAction = "filtered";
             throw new Error("Source blocked");
           }
-          if (stage !== "line" || lyrics.Type === "Static") available.set(name, lyrics);
-          return [name, lyrics];
+          const candidate: Candidate = [name, lyrics];
+          if (lyrics.Type === "Static") staticLyrics.set(name, lyrics);
+          if (stage === "syllable" && lyrics.Type === "Line") {
+            savedLine ??= candidate;
+            lineProbe?.scope.cancel();
+          }
+          return candidate;
         } catch (error) {
           if (scope.signal?.aborted) {
             attempt.outcome = scope.signal.reason?.name === "TimeoutError" ? "timeout" : "cancelled";
@@ -98,19 +105,23 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       const syllable = requestScope(15_000, context);
       const syllableCandidates: Promise<Candidate>[] = [];
       let winner: Candidate | undefined;
-      let lineProbe: { scope: ReturnType<typeof requestScope>; spotify: Promise<Candidate>; lrclib?: Promise<Candidate> } | undefined;
+      let probedLine: Candidate | undefined;
+      const rememberProbe = (candidate: Candidate) => {
+        // When both probes are ready the existing line race prefers Spotify.
+        if (candidate[1].Type === "Line" && (!probedLine || candidate[0] === "spotify")) probedLine = candidate;
+      };
       const spotifyLine = (scope: RequestContext) => run("spotify",
         request => providers.spotify.getLyrics(trackId, accessToken, clientContext, request), scope, "line");
       const lrclibLine = (track: TrackMetadata, scope: RequestContext) => run("lrclib",
         request => providers.lrclib.getLyrics(track, request), scope, "line");
       const timer = setTimeout(() => {
-        if (syllable.signal.aborted) return;
+        if (syllable.signal.aborted || savedLine) return;
         const scope = requestScope(10_000, context);
         const spotify = spotifyLine(scope);
         const lrclib = metadata ? lrclibLine(metadata, scope) : undefined;
         lineProbe = { scope, spotify, ...(lrclib ? { lrclib } : {}) };
-        void spotify.catch(() => {});
-        void lrclib?.catch(() => {});
+        void spotify.then(rememberProbe, () => {});
+        void lrclib?.then(rememberProbe, () => {});
       }, 1_250);
       const stopLineProbe = () => {
         if (!lineProbe) return;
@@ -193,6 +204,8 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
         clearTimeout(timer);
         syllable.cancel(); syllable.dispose();
         await Promise.allSettled(syllableCandidates);
+        // Only consider lines after the syllable race. A ready fallback needs no further requests.
+        winner ??= savedLine ?? probedLine;
         if (winner || context.signal?.aborted) await stopLineProbe();
       }
       if (winner) return finish(winner);
@@ -203,8 +216,6 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       const lineCandidates: Promise<Candidate>[] = [];
       try {
         const candidates = lineCandidates;
-        candidates.push(...[...available].filter(([, lyrics]) => lyrics.Type !== "Static")
-          .map(result => Promise.resolve(result)));
         candidates.push(lineProbe?.spotify ?? spotifyLine(line));
         if (metadata) {
           const knownTrack = metadata;
@@ -233,7 +244,7 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
 
       const staticOrder = ["spicylyrics", "unison", "spotify", "lrc.red", "betterlyrics", "lrclib"];
       for (const source of staticOrder) {
-        const lyrics = available.get(source);
+        const lyrics = staticLyrics.get(source);
         if (lyrics?.Type === "Static") return finish([source, lyrics]);
       }
       return undefined;

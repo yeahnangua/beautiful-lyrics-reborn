@@ -23,7 +23,6 @@ const BlurScale = 1.25 // How much we scale the blur by
 
 // Behavior Constants
 const UserScrollingStopsAfter = 7 // Determines how long after the user stops scrolling that we allow auto-scrolling
-const AutoScrollingStopsAfter = (1 / 30) // Determines how long after the last auto-scroll that we mark that aren't anymore
 
 // Helper Method
 const GetTotalElementHeight = (element: HTMLElement): number => {
@@ -52,7 +51,6 @@ export class LyricsScroller<V extends (BaseVocals | SyncedVocals)> implements Gi
 		Center: number;
 	}[] = []
 	private AutoScrollBlocked: boolean = false
-	private AutoScrolling: boolean = false
 	private LastActiveVocalIndex: number = 0
 	private LyricsEnded: boolean = false
 
@@ -92,7 +90,7 @@ export class LyricsScroller<V extends (BaseVocals | SyncedVocals)> implements Gi
 			)
 		)
 		resizeObserver.observe(this.ScrollContainer)
-		resizeObserver.observe(this.LyricsContainer)
+			for (const group of this.VocalGroups) resizeObserver.observe(group.GroupContainer)
 		const remeasure = () => { this.UpdateLyricHeights(); if (this.LyricsAreSynced) this.MoveToActiveLyrics() }
 		globalThis.addEventListener("resize", remeasure)
 		this.Maid.Give(() => globalThis.removeEventListener("resize", remeasure))
@@ -125,7 +123,6 @@ export class LyricsScroller<V extends (BaseVocals | SyncedVocals)> implements Gi
 
 	private WatchAutoScrollBlocking() {
 		const callback = () => {
-			if (this.AutoScrolling === false) {
 				this.ToggleAutoScrollBlock(true)
 
 				this.Maid.Give(
@@ -139,26 +136,26 @@ export class LyricsScroller<V extends (BaseVocals | SyncedVocals)> implements Gi
 					),
 					"WaitForUserToStopScrolling"
 				)
-			} else {
-				this.Maid.Give(
-					Timeout(
-						AutoScrollingStopsAfter,
-						() => this.AutoScrolling = false
-					),
-					"WaitForAutoScroll"
-				)
-			}
 		}
-
-		this.ScrollerObject.addEventListener("scroll", callback)
-		this.Maid.Give(() => this.ScrollerObject.removeEventListener("scroll", callback))
+			// Programmatic smooth scrolling also emits scroll events for many frames.
+			const scrolled = () => { if (this.AutoScrollBlocked) callback() }
+			const keydown = (event: KeyboardEvent) => {
+				if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key)) callback()
+			}
+			for (const event of ["wheel", "pointerdown", "touchstart"]) {
+				this.ScrollContainer.addEventListener(event, callback, { passive: true })
+				this.Maid.Give(() => this.ScrollContainer.removeEventListener(event, callback))
+			}
+			this.ScrollerObject.addEventListener("scroll", scrolled, { passive: true })
+			this.ScrollContainer.addEventListener("keydown", keydown)
+			this.Maid.Give(() => { this.ScrollerObject.removeEventListener("scroll", scrolled); this.ScrollContainer.removeEventListener("keydown", keydown) })
 	}
 
 	private HandleLyricActiveStateChanges() {
 		for(const vocalGroup of this.VocalGroups as VocalGroups<SyncedVocals>) {
 			for(const vocal of vocalGroup.Vocals) {
 				this.Maid.Give(
-					vocal.ActivityChanged.Connect(() => this.MoveToActiveLyrics(true))
+						vocal.ActivityChanged.Connect(() => this.Maid.Give(Defer(() => this.MoveToActiveLyrics(true)), "ActiveLyricsFrame"))
 				)
 			}
 		}
@@ -336,10 +333,8 @@ export class LyricsScroller<V extends (BaseVocals | SyncedVocals)> implements Gi
 	private ScrollTo(yPosition: number) {
 		if (!Number.isFinite(yPosition)) return
 		const target = Math.max(0, Math.min(yPosition, this.ScrollerObject.scrollHeight - this.ScrollerObject.clientHeight))
-		if (Math.abs(this.ScrollerObject.scrollTop - target) < 0.5) { this.AutoScrolling = false; return }
-		this.AutoScrolling = true
+			if (Math.abs(this.ScrollerObject.scrollTop - target) < 0.5) return
 		this.ScrollerObject.scrollTop = target
-		this.Maid.Give(Timeout(AutoScrollingStopsAfter, () => this.AutoScrolling = false), "WaitForAutoScroll")
 		this.Scroller.scrollY()
 	}
 

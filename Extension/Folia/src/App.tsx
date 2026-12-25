@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useTranslation } from 'react-i18next';
 import { X } from 'lucide-react';
 import VisualizerRenderer from '../vendor/src/components/visualizer/VisualizerRenderer';
@@ -8,7 +8,7 @@ import { VISUALIZER_REGISTRY } from '../vendor/src/components/visualizer/registr
 import { VISUALIZER_BACKGROUND_REGISTRY } from '../vendor/src/components/visualizer/backgrounds/registry';
 import { DEFAULT_THEME } from '../vendor/src/services/baseThemes';
 import { PlayerBottomBarLayoutContext } from '../vendor/src/components/floating-player/PlayerBottomBarLayoutContext';
-import type { VisualizerSharedProps } from '../vendor/src/components/visualizer/definition';
+import { RendererAttempt, type VisualizerSharedProps } from '../vendor/src/components/visualizer/definition';
 import { TuningPanel } from './TuningPanel';
 import { loadTunings, patchTuning, modeTunings, backgroundTunings, type TuningValues } from './tunings';
 import { updateVisualizerHostSettings } from '../vendor/src/stores/useVisualizerSettingsStore';
@@ -37,30 +37,30 @@ export function App({ model, actions }: { model: FoliaModel; actions: FoliaActio
   useEffect(() => { actions.metric?.('fullscreen_mode', { mode: settings.mode }); }, [settings.mode, actions]);
   const changeSettings = (patch: Partial<Settings>) => {
     setSettings(previous => { const next = { ...previous, ...patch }; saveSettings(next); return next; });
-    if (failed) setBoundaryEpoch(epoch => epoch + 1);
-    model.change({ failed: false });
+    model.change({ failed: false, boundaryEpoch: state.boundaryEpoch + (failed ? 1 : 0) });
   };
   const timed = player.lyrics.status === 'synced';
+  const visualizerTunings = useMemo(() => modeTunings(tunings), [tunings]);
+  const background = useMemo(() => ({ ...backgroundTunings(tunings), mode: settings.background }), [tunings, settings.background]);
   const props: VisualizerSharedProps = {
-    visualizerTunings: modeTunings(tunings), onVisualizerTuningChange: patch => changeTuning(settings.mode, patch as Record<string,unknown>),
+    visualizerTunings, onVisualizerTuningChange: patch => changeTuning(settings.mode, patch as Record<string,unknown>),
     duration: player.duration, currentTime: model.lyricTime, currentLineIndex: index, lines: player.lyrics.lines, theme: DEFAULT_THEME,
     audioPower: model.audioPower, audioBands: model.audioBands, songTitle: player.title, songArtist: player.artist,
     songAlbum: player.album, coverUrl: player.coverUrl, seed: player.key, paused: !player.playing || !visible,
     showText: timed && settings.showLyrics, lyricsFontScale: settings.fontScale,
-    background: { ...backgroundTunings(tunings), mode: settings.background },
+    background,
     isPlayerChromeHidden: false, hideTranslationSubtitle: !settings.showSubtitles, showHarmonySubtitle: settings.showSubtitles,
     subtitleContentMode: 'translation', subtitleOverlayLayout: 'translation|only',
     isPanelOpen: panel !== null, onBack: actions.close,
     onLyricLineSeek: time => { if (player.canSeek) actions.seek(lyricSeekTime(time, model.offset.get(), player.duration)); },
   };
   // Keep the runtime alive across songs and style transitions. Reset only after a failure.
-  const [boundaryEpoch, setBoundaryEpoch] = useState(0);
-  const key = boundaryEpoch;
+  const key = state.boundaryEpoch;
   return <PlayerBottomBarLayoutContext.Provider value={true}><main className="folia-app" dir={player.lyrics.direction} data-mode={failed ? 'still' : settings.mode}>
-    <div className="folia-visual-surface">{visible && <>
+    <div className="folia-visual-surface">
       <RenderBoundary key={key} fallback={<VisualizerStill {...props} />} onFailure={() => model.change({ failed: true })}>
         {failed ? <VisualizerStill {...props} /> : player.lyrics.status === 'static'
-          ? <VisualizerBackgroundRenderer config={props.background} theme={DEFAULT_THEME} isDaylight={false} coverUrl={player.coverUrl} audioPower={model.audioPower} audioBands={model.audioBands} staticMode={false} paused={!player.playing} />
+          ? <VisualizerBackgroundRenderer config={props.background} theme={DEFAULT_THEME} isDaylight={false} coverUrl={player.coverUrl} audioPower={model.audioPower} audioBands={model.audioBands} staticMode={false} paused={!player.playing || !visible} />
           : <VisualizerRenderer animateStyleSwitch mode={settings.mode} {...props} />}
       </RenderBoundary>
       {settings.showLyrics && player.lyrics.status === 'static' && <section className="folia-static" aria-label={t('static')} style={{ fontSize: `${1.5 * settings.fontScale}rem` }}>
@@ -71,7 +71,7 @@ export function App({ model, actions }: { model: FoliaModel; actions: FoliaActio
         {player.lyrics.status === 'missing' && player.canRetryLyrics && actions.retryLyrics &&
           <button type="button" onClick={actions.retryLyrics}>{t('retryLyrics')}</button>}
       </div>}
-    </>}</div>
+    </div>
     {failed && <p className="folia-failure" role="alert">{t('failed')}</p>}
     <Controls player={player} time={model.time} actions={actions} panel={name => model.change({ panel: panel === name ? null : name })} />
     {panel === 'settings' && <SettingsPanel tunings={tunings} changeTuning={changeTuning} settings={settings} model={model} change={changeSettings} actions={actions} close={() => model.closePanel()} audioStatus={player.audioStatus} />}
@@ -111,5 +111,8 @@ class RenderBoundary extends React.Component<{ children: React.ReactNode; fallba
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   componentDidCatch(error: unknown) { console.warn('[BeautifulLyrics/Folia] Renderer failed', error); this.props.onFailure(); }
-  render() { return this.state.failed ? this.props.fallback : this.props.children; }
+  render() {
+    if (this.state.failed) return this.props.fallback;
+    return <RendererAttempt.Provider value={this}>{this.props.children}</RendererAttempt.Provider>;
+  }
 }

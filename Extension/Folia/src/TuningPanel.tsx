@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { tuningDefinitions, type TuningValues } from './tunings';
 import controlSchema from './tuning-schema.json';
@@ -24,10 +24,10 @@ export function TuningPanel({ name, values, change, close }: { name: string; val
         if (!field?.item?.choices) return null;
         return <fieldset key={key}><legend>{title}</legend>{field.item.choices.map(option => <label className="folia-checkbox" key={option}><span>{label(String(option))}</span><input type="checkbox" checked={current.includes(option)} onChange={event => apply({ [key]: event.target.checked ? [...current, option] : current.filter(item => item !== option) })} /></label>)}</fieldset>;
       }
-      if (typeof current === 'boolean') return <label className="folia-checkbox" key={key}><span>{title}</span><input aria-label={id} type="checkbox" checked={current} onChange={event => apply({ [key]: event.target.checked })} /></label>;
-      if (field?.choices?.length) return <label key={key}>{title}<select aria-label={id} value={String(current)} onChange={event => apply({ [key]: field.choices!.find(option => String(option) === event.target.value) })}>{field.choices.filter(option => !['custom','uploaded-global'].includes(String(option)) || current === option).map(option => <option key={option} value={String(option)}>{label(String(option))}</option>)}</select></label>;
-      if (typeof current === 'number') return <label key={key}>{title}<input aria-label={id} type="number" step="any" value={current} onChange={event => { const number = event.target.valueAsNumber; if (Number.isFinite(number)) apply({ [key]: number }); }} /></label>;
-      if (typeof current === 'string') return <label key={key}>{title}<input aria-label={id} type={/^#[\da-f]{6}$/i.test(current) ? 'color' : 'text'} value={current} onChange={event => apply({ [key]: event.target.value })} /></label>;
+      if (typeof current === 'boolean') return <label className="folia-checkbox" key={key}><span>{title}</span><input aria-label={title} data-tuning-id={id} type="checkbox" checked={current} onChange={event => apply({ [key]: event.target.checked })} /></label>;
+      if (field?.choices?.length) return <label key={key}>{title}<select aria-label={title} data-tuning-id={id} value={String(current)} onChange={event => apply({ [key]: field.choices!.find(option => String(option) === event.target.value) })}>{field.choices.filter(option => !['custom','uploaded-global'].includes(String(option)) || current === option).map(option => <option key={option} value={String(option)}>{label(String(option))}</option>)}</select></label>;
+      if (typeof current === 'number') return <label key={key}>{title}<NumericInput label={title} id={id} value={current} change={number => apply({ [key]: number })} /></label>;
+      if (typeof current === 'string') return <label key={key}>{title}<input aria-label={title} data-tuning-id={id} type={/^#[\da-f]{6}$/i.test(current) ? 'color' : 'text'} value={current} onChange={event => apply({ [key]: event.target.value })} /></label>;
       return null;
     });
   return <details className="folia-tuning"><summary>{name.startsWith('background:') ? t('backgroundParameters') : t('modeParameters')}</summary>
@@ -35,4 +35,12 @@ export function TuningPanel({ name, values, change, close }: { name: string; val
     {fields(values[name], schema, name + '.', patch => change(name, patch))}
     <button type="button" onClick={() => change(name)}>{t('reset')}</button>
   </details>;
+}
+
+function NumericInput({ label, id, value, change }: { label: string; id: string; value: number; change(value: number): void }) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+  return <input aria-label={label} data-tuning-id={id} type="number" step="any" value={draft}
+    onChange={event => { setDraft(event.target.value); if (Number.isFinite(event.target.valueAsNumber)) change(event.target.valueAsNumber); }}
+    onBlur={() => setDraft(String(value))} />;
 }

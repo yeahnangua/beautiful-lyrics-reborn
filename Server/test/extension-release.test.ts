@@ -66,6 +66,7 @@ describe("extension releases", () => {
     "latest.json",
     "beautiful-lyrics-reborn.0123456789abcdef.mjs",
     "beautiful-lyrics-reborn-fullscreen.0123456789abcdef.mjs",
+    "beautiful-lyrics-reborn-renderer.0123456789abcdef.mjs",
   ])("allows CI to fetch %s on workers.dev", async file => {
     const f = fixture();
     const response = await f.worker.fetch!(new Request(`${verificationOrigin}/extension/${file}`), f.env, {} as ExecutionContext);

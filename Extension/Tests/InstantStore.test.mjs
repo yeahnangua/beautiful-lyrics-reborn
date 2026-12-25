@@ -10,6 +10,92 @@ function fixture(storage) {
   return new Function('localStorage', 'IsDevelopment', js + ';return GetInstantStore;')(storage, false);
 }
 
+const flush = () => new Promise(resolve => setImmediate(resolve));
+function expiryFixture() {
+  const entries = new Map(), markers = new Map();
+  const storage = {
+    getItem: key => markers.get(key) ?? null,
+    setItem: (key, value) => markers.set(key, value),
+  };
+  let scans = 0;
+  const cache = {
+    keys: async () => { scans++; return [...entries.keys()]; },
+    match: async key => entries.get(key)?.clone(),
+    delete: async key => entries.delete(key),
+    put: async (key, response) => { entries.set(key, response); },
+  };
+  const load = (version = 1) => {
+    const get = new Function('localStorage', 'caches', 'IsDevelopment', js + ';return GetExpireStore;')(
+      storage, { open: async () => cache }, false,
+    );
+    return get('lyrics', version, { Duration: 2, Unit: 'Days' });
+  };
+  return { load, entries, storage, markers, cache, scans: () => scans };
+}
+
+test('a completed sweep is reused for one day, with expiry and version enforced on every read', async () => {
+  const app = expiryFixture();
+  const valid = { CacheVersion: 1, ExpiresAt: Date.now() + 60_000, Content: 'lyrics' };
+  app.entries.set('/valid', Response.json(valid));
+  app.entries.set('/expired', Response.json({ ...valid, ExpiresAt: 1 }));
+  app.load();
+  await flush();
+  assert.equal(app.scans(), 1);
+  assert.deepEqual([...app.entries.keys()], ['/valid']);
+
+  app.entries.set('/expired', Response.json({ ...valid, ExpiresAt: 1 }));
+  app.entries.set('/old', Response.json({ ...valid, CacheVersion: 0 }));
+  const warm = app.load();
+  assert.equal(await warm.GetItem('expired'), undefined);
+  assert.equal(await warm.GetItem('old'), undefined);
+  assert.equal(await warm.GetItem('valid'), 'lyrics');
+  assert.equal(app.scans(), 1);
+  for (const marker of app.markers.keys()) app.markers.set(marker, String(Date.now() - 86_400_000));
+  app.load();
+  await flush();
+  assert.equal(app.scans(), 2);
+  app.load(2);
+  await flush();
+  assert.equal(app.scans(), 3);
+  assert.equal(app.entries.size, 0);
+});
+
+test('a stale sweep or read cannot delete lyrics refreshed while parsing the old entry', async () => {
+  for (const sweep of [true, false]) {
+    const app = expiryFixture();
+    const started = Promise.withResolvers(), parsed = Promise.withResolvers();
+    if (!sweep) app.markers.set('BeautifulLyrics/CacheSweep/lyrics/1', String(Date.now()));
+    app.entries.set('/song', Response.json({ CacheVersion: 1, ExpiresAt: 1 }));
+    const match = app.cache.match;
+    app.cache.match = async () => ({ json: () => { started.resolve(); return parsed.promise; } });
+    const store = app.load();
+    const read = sweep ? undefined : store.GetItem('song');
+    await started.promise;
+    app.cache.match = match;
+    await store.SetItem('song', 'refreshed');
+    parsed.resolve({ CacheVersion: 1, ExpiresAt: 1 });
+    await read;
+    await flush();
+    assert.equal(await store.GetItem('song'), 'refreshed');
+  }
+});
+
+test('a failed cleanup retries on the next launch, and blocked storage never disables cleanup', async () => {
+  const app = expiryFixture();
+  const list = app.cache.keys;
+  app.cache.keys = async () => { throw Error('busy'); };
+  app.load();
+  await flush();
+  app.cache.keys = list;
+  app.load();
+  await flush();
+  assert.equal(app.scans(), 1);
+  app.storage.getItem = app.storage.setItem = () => { throw Error('blocked'); };
+  app.load();
+  await flush();
+  assert.equal(app.scans(), 2);
+});
+
 test('corrupt JSON and invalid store envelopes restore independent defaults', () => {
   for (const raw of ['{', 'null', '[]', '{}', '{"Version":1}', '{"Version":1,"Items":null}', '{"Version":1,"Items":[]}', '{"Version":2,"Items":{"enabled":true}}']) {
     const data = new Map([['a', raw], ['b', raw]]);

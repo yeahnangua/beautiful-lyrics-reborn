@@ -7,6 +7,7 @@ export class BackgroundRenderer {
 	private readonly program: WebGLProgram
 	private readonly buffer: WebGLBuffer
 	private readonly texture: WebGLTexture
+		private readonly timeUniform: WebGLUniformLocation | null
 	private readonly shaders: WebGLShader[] = []
 	constructor() {
 		const gl = this.canvas.getContext("webgl", { alpha: true, premultipliedAlpha: false })
@@ -22,10 +23,11 @@ export class BackgroundRenderer {
 		}
 		this.program = gl.createProgram()!
 		gl.attachShader(this.program, compile(gl.VERTEX_SHADER, "attribute vec3 position;\n" + VertexShader))
-		gl.attachShader(this.program, compile(gl.FRAGMENT_SHADER, "precision mediump float;\n" + FragmentShader))
+			gl.attachShader(this.program, compile(gl.FRAGMENT_SHADER, "#ifdef GL_FRAGMENT_PRECISION_HIGH\nprecision highp float;\n#else\nprecision mediump float;\n#endif\n" + FragmentShader))
 		gl.linkProgram(this.program)
 		if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw new Error("Background link failed")
 		gl.useProgram(this.program)
+			this.timeUniform = gl.getUniformLocation(this.program, "Time")
 		this.buffer = gl.createBuffer()!
 		gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer)
 		gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,0, 1,-1,0, -1,1,0, -1,1,0, 1,-1,0, 1,1,0]), gl.STATIC_DRAW)
@@ -33,8 +35,8 @@ export class BackgroundRenderer {
 		gl.enableVertexAttribArray(position); gl.vertexAttribPointer(position, 3, gl.FLOAT, false, 0, 0)
 		this.texture = gl.createTexture()!
 		gl.bindTexture(gl.TEXTURE_2D, this.texture)
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
-		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+			gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
 		gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, 1)
@@ -67,7 +69,7 @@ export class BackgroundRenderer {
 		circle("RightCircle", w, 0, size * (wide ? 0.65 : 0.5))
 	}
 	render(): void {
-		this.gl.uniform1f(this.gl.getUniformLocation(this.program, "Time"), performance.now() / 3500)
+			this.gl.uniform1f(this.timeUniform, performance.now() / 3500)
 		this.gl.drawArrays(this.gl.TRIANGLES, 0, 6)
 	}
 	destroy(): void {

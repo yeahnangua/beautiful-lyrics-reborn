@@ -60,7 +60,7 @@ function withStatus(response: Response, status: string) {
 /** Emulates the cache boundary, not Cloudflare itself; production gets a real smoke test. */
 function cacheFixture(service: LyricsService, overrides: Partial<WorkerEnv> = {}) {
   const points = vi.fn();
-  const env: WorkerEnv = { ...auth.env, FEEDBACK_DB: db, METRICS: { writeDataPoint: points } as unknown as AnalyticsEngineDataset, ...overrides };
+  const env: WorkerEnv = { LYRICS_REFRESH_LIMITER: { limit: async () => ({ success: true }) }, ...auth.env, FEEDBACK_DB: db, METRICS: { writeDataPoint: points } as unknown as AnalyticsEngineDataset, ...overrides };
   const run = createLyricsOrigin(service);
   const entries = new Map<string, { response: Response; until: number }>();
   const inflight = new Map<string, Promise<Response>>();
@@ -336,6 +336,13 @@ describe("Workers Cache content and request boundary", () => {
     expect(second.headers.get("Cache-Control")).toBe("private, no-store");
     expect(service.getLyrics).toHaveBeenCalledTimes(1);
 
+    expect((await fixture.call(request({ refresh: "1" }))).headers.get("X-Lyrics-Cache")).toBe("hit");
+    expect(service.getLyrics).toHaveBeenCalledTimes(1);
+    for (const item of fixture.entries.values()) {
+      const envelope = await item.response.json() as { generatedAt: number };
+      envelope.generatedAt -= 61_000;
+      item.response = Response.json(envelope, { headers: item.response.headers });
+    }
     service.getLyrics.mockImplementation(found.getLyrics);
     const refreshed = await fixture.call(request({ refresh: "1" }));
     expect(refreshed.headers.get("X-Lyrics-Cache")).toBe("bypass");

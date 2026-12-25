@@ -31,22 +31,23 @@ function stripTags(value: string): string {
 }
 
 export function parseTtmlTime(value: string | undefined): number | undefined {
+  value = value?.trim();
   if (value === undefined || value.length === 0) {
     return undefined;
   }
 
-  const clockMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,3}))?$/.exec(value);
+  const clockMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\.(\d+))?$/.exec(value);
   if (clockMatch !== null) {
     const first = Number(clockMatch[1]);
     const second = Number(clockMatch[2]);
     const third = clockMatch[3] === undefined ? undefined : Number(clockMatch[3]);
-    const milliseconds = Number((clockMatch[4] ?? "0").padEnd(3, "0"));
+    const fraction = Number(`0.${clockMatch[4] ?? "0"}`);
 
     if (third === undefined) {
-      return first * 60 + second + milliseconds / 1000;
+      return first * 60 + second + fraction;
     }
 
-    return first * 3600 + second * 60 + third + milliseconds / 1000;
+    return first * 3600 + second * 60 + third + fraction;
   }
 
   const secondsMatch = /^(\d+(?:\.\d+)?)s$/.exec(value);

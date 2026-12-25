@@ -99,7 +99,8 @@ command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs','--asset
 // Atomically switch the assets and pointer together in one Worker deployment.
 try {
  command(process.execPath, ['Server/Tasks/Deploy.mjs', '--skip-migrations']);
- command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs']);
+ // GitHub runners can receive 403 on the public domains. Use the same CI origin as staging.
+ command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', verificationOrigin]);
 } catch (error) {
  await writeFile(join(directory,'latest.json'),JSON.stringify(previous,null,2)+'\n');
  await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);

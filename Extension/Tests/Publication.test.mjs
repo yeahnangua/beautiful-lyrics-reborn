@@ -49,7 +49,8 @@ test('publication reads rollback assets and verifies the live release on workers
  assert.equal(verificationCommands.length, 4);
  assert.ok(verificationCommands[0].startsWith(`Extension/Tasks/VerifyPublishedRelease.mjs ${origin} --assets-only`));
  assert.ok(verificationCommands[1].includes('--cdn-only'));
- assert.equal(verificationCommands[2], 'Extension/Tasks/VerifyPublishedRelease.mjs');
+ assert.equal(verificationCommands[2], `Extension/Tasks/VerifyPublishedRelease.mjs ${origin}`);
+ assert.equal(verificationCommands[3], 'Extension/Tasks/VerifyPublishedRelease.mjs --cdn-only');
 });
 test('publication stages assets before pointers and publishes main last',async()=>{
  const result=await publication();assert.equal(result.error,undefined);

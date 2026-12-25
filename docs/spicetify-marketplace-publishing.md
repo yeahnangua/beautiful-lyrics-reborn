@@ -18,11 +18,14 @@ Version 5.4 uses a two-stage publication through `Extension/Tasks/PublishRelease
 `PrepareRelease.mjs` restores the last published immutable files from the `releases`
 branch before building. CI builds once, verifies locally, deploys the new server and
 assets while retaining the previous pointer, and verifies the new hashes on
-workers.dev and both public domains. It then publishes immutable files to `releases`,
-verifies jsDelivr, deploys the new pointer, verifies again, and updates the release
+workers.dev. It then publishes immutable files to `releases`, verifies jsDelivr,
+deploys the new pointer, verifies it on workers.dev, and updates the release
 branch pointer and stable Marketplace entry. Failed promotion restores the previous
 pointer while retaining the compatible new server. Main advancement aborts a stale
 publication; no history rewriting or force push is used.
+
+To check both public domains as well, run `node Extension/Tasks/VerifyPublishedRelease.mjs`
+from the updated `main` branch after publication.
 
 New payloads use `/Release/` static routes and `@releases` for jsDelivr. Both the
 main loader and fullscreen loader verify Cache Storage bytes before reuse, retain

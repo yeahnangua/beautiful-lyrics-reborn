@@ -28,6 +28,8 @@ jobs:
   build-release:
     name: Build release bundle
     runs-on: ubuntu-latest
+    env:
+      RELEASE_USER_AGENT: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.8127.108 Spotify/1.3.14.3042 Safari/537.36"
 
     steps:
       - name: Checkout
@@ -108,3 +110,7 @@ jobs:
           FEEDBACK_DATABASE_ID: ${{ secrets.FEEDBACK_DATABASE_ID }}
           LYRICS_AUTH_COMPATIBILITY_VERIFIED: ${{ vars.LYRICS_AUTH_COMPATIBILITY_VERIFIED }}
         run: node Extension/Tasks/PublishRelease.mjs
+
+      - name: Verify public release endpoints with the Spotify user agent
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: node Extension/Tasks/VerifyPublishedRelease.mjs

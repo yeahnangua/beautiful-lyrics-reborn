@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { isReleaseFile } from './ReleaseFiles.mjs';
+import { fetchReleaseFile, isReleaseFile } from './ReleaseFiles.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const directory = join(root, 'Extension/Builds/Release');
@@ -33,7 +33,7 @@ for (const item of files) {
 await mkdir(state, { recursive: true });
 await writeFile(join(state, 'next.json'), JSON.stringify(descriptor, null, 2) + '\n');
 const nextLoader = await readFile(join(directory, 'beautiful-lyrics-reborn.mjs'));
-const live = await fetch(new URL('latest.json', releaseBase), { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+const live = await fetchReleaseFile(new URL('latest.json', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
 if (!live.ok) throw Error(`Cannot read current publication (${live.status})`);
 const previous = await live.json();
 if (!/^[a-f0-9]{64}$/.test(previous.sha256)) throw Error('Invalid previous publication');
@@ -41,7 +41,7 @@ for (const item of [previous, previous.fullscreen, ...Object.values(previous.ful
   if (!isReleaseFile(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
   const local = join(directory,item.file);
   if (!existsSync(local)) {
-    const response=await fetch(new URL(item.file, releaseBase),{signal:AbortSignal.timeout(60000)});
+    const response = await fetchReleaseFile(new URL(item.file, releaseBase));
     if(!response.ok)throw Error('Cannot preserve previous asset');
     const bytes=Buffer.from(await response.arrayBuffer());
     if(digest(bytes)!==item.sha256)throw Error('Previous asset checksum mismatch');
@@ -51,7 +51,7 @@ for (const item of [previous, previous.fullscreen, ...Object.values(previous.ful
 await writeFile(join(state, 'previous.json'), JSON.stringify(previous, null, 2) + '\n');
 
 // New server/assets first, but keep the user-visible pointer at the known-good build.
-const loaderResponse = await fetch(new URL('beautiful-lyrics-reborn.mjs', releaseBase), { cache: 'no-store', signal: AbortSignal.timeout(20000) });
+const loaderResponse = await fetchReleaseFile(new URL('beautiful-lyrics-reborn.mjs', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
 if (!loaderResponse.ok) throw Error('Cannot preserve live stable loader');
 const previousLoader = Buffer.from(await loaderResponse.arrayBuffer());
 if (!previousLoader.toString('utf8').includes(`await startReleaseLoader(${JSON.stringify(previous)});`)) throw Error('Live loader and pointer disagree; retry after publication finishes');

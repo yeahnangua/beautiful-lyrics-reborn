@@ -1,13 +1,18 @@
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
+import { fetchReleaseFile } from './ReleaseFiles.mjs';
 const args=process.argv.slice(2),assetsOnly=args.includes('--assets-only'),cdnOnly=args.includes('--cdn-only');
 const expectedPath=args.includes('--expected')?args[args.indexOf('--expected')+1]:new URL('../Builds/Release/latest.json',import.meta.url);
 const expected=JSON.parse(await readFile(expectedPath,'utf8'));
 const local=args.find(arg=>/^https?:/.test(arg));
 const hosts=local?[local]:['https://beautiful-lyrics-reborn-server.1135746060.workers.dev','https://lyrics.txw.qzz.io','https://lyrics.20050129.xyz'];
 const cdn='https://cdn.jsdelivr.net/gh/yeahnangua/beautiful-lyrics-reborn@releases/Extension/Builds/Release/';
-async function get(url){const response=await fetch(url,{cache:'no-store',signal:AbortSignal.timeout(60000)});assert.equal(response.status,200,'HTTP status '+url);return response}
+async function get(url) {
+ const response = await fetchReleaseFile(url, { cache: 'no-store' });
+ assert.equal(response.status, 200, 'HTTP status ' + url);
+ return response;
+}
 async function payload(base,item){
  const response=await get(new URL(item.file,base));
  assert.match(response.headers.get('content-type')??'',item.file.endsWith('.json')?/json/:/javascript/);

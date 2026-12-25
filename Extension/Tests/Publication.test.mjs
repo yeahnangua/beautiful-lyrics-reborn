@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { isReleaseFile } from '../Tasks/ReleaseFiles.mjs';
+import { fetchReleaseFile, isReleaseFile } from '../Tasks/ReleaseFiles.mjs';
 
 const source=(await readFile(new URL('../Tasks/PublishRelease.mjs',import.meta.url),'utf8')).replace(/^import .*;\r?\n/gm,'');
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
@@ -26,7 +26,7 @@ async function publication(fail){
   if(command==='diff --cached --quiet')return {status:1};
   return {status:0,stdout,stderr:''};
  };
- const execute=new AsyncFunction('readFile','writeFile','mkdir','cp','readdir','unlink','existsSync','spawnSync','resolve','join','fileURLToPath','createHash','fetch','isReleaseFile',source.replaceAll('import.meta.url',JSON.stringify('file:///fixture/Extension/Tasks/PublishRelease.mjs')));
+ const execute=new AsyncFunction('readFile','writeFile','mkdir','cp','readdir','unlink','existsSync','spawnSync','resolve','join','fileURLToPath','createHash','fetchReleaseFile','isReleaseFile',source.replaceAll('import.meta.url',JSON.stringify('file:///fixture/Extension/Tasks/PublishRelease.mjs')));
  const fetchRelease = async url => {
   const request = new URL(url);
   requests.push(request.href);
@@ -39,6 +39,16 @@ async function publication(fail){
  try{await execute(async file=>files.get(String(file)),async(file,bytes)=>files.set(String(file),Buffer.from(bytes)),async()=>{},async(from,to)=>files.set(to,files.get(from)),async dir=>[...files.keys()].filter(file=>path.dirname(file)===dir).map(file=>path.basename(file)),async file=>files.delete(file),file=>files.has(file),spawnSync,path.resolve,path.join,()=>root,createHash,fetchRelease,isReleaseFile);}catch(caught){error=caught;}
  return {events,error,previous,next,deployments,requests};
 }
+test('release downloads send the configured User-Agent verbatim', async t => {
+ const agent = 'Mozilla/5.0 Spotify/1.3.14.3042 Safari/537.36';
+ t.mock.property(process, 'env', { ...process.env, RELEASE_USER_AGENT: agent });
+ const request = t.mock.method(globalThis, 'fetch', async () => new Response());
+ await fetchReleaseFile('https://example.org/Release/latest.json', { cache: 'no-store' });
+ const [, options] = request.mock.calls[0].arguments;
+ assert.equal(new Headers(options.headers).get('User-Agent'), agent);
+ assert.equal(options.cache, 'no-store');
+});
+
 test('publication reads rollback assets and verifies the live release on workers.dev', async () => {
  const result = await publication();
  assert.equal(result.error, undefined);

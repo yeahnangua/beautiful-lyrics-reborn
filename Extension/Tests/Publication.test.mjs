@@ -49,6 +49,12 @@ test('release downloads send the configured User-Agent verbatim', async t => {
  assert.equal(options.cache, 'no-store');
 });
 
+test('the release workflow delegates verification to PublishRelease without a second public-domain check', async () => {
+ const workflow = await readFile(new URL('../../.github/workflows/build-extension-release.yml', import.meta.url), 'utf8');
+ assert.match(workflow, /\bnode\s+Extension\/Tasks\/PublishRelease\.mjs\b/);
+ assert.doesNotMatch(workflow, /\bnode\s+\S*VerifyPublishedRelease\.mjs\b/);
+});
+
 test('publication reads rollback assets and verifies the live release on workers.dev', async () => {
  const result = await publication();
  assert.equal(result.error, undefined);

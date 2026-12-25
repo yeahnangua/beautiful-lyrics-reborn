@@ -102,6 +102,8 @@ jobs:
           LYRICS_AUTH_COMPATIBILITY_VERIFIED: ${{ vars.LYRICS_AUTH_COMPATIBILITY_VERIFIED }}
         run: node Tasks/CheckLyricsAuth.mjs
 
+      # PublishRelease verifies workers.dev and jsDelivr. Run public-domain checks locally
+      # because GitHub-hosted runners can receive 403 on the custom domains.
       - name: Stage, verify and publish release
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
@@ -110,7 +112,3 @@ jobs:
           FEEDBACK_DATABASE_ID: ${{ secrets.FEEDBACK_DATABASE_ID }}
           LYRICS_AUTH_COMPATIBILITY_VERIFIED: ${{ vars.LYRICS_AUTH_COMPATIBILITY_VERIFIED }}
         run: node Extension/Tasks/PublishRelease.mjs
-
-      - name: Verify public release endpoints with the Spotify user agent
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: node Extension/Tasks/VerifyPublishedRelease.mjs

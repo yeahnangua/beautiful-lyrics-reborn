@@ -118,10 +118,12 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
     return release;
   };
   const latest = async () => {
-    for (const url of [pointer, `${domestic}latest.json`, `${cdn}latest.json`, "https://lyrics.txw.qzz.io/extension/latest.json"]) {
-      try { return await readPointer(url); } catch { /* Try the next independent route. */ }
-    }
-    throw Error("No update pointer available");
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
+    try {
+      return await Promise.any([pointer, `${domestic}latest.json`, `${cdn}latest.json`, "https://lyrics.txw.qzz.io/extension/latest.json"]
+        .map(url => readPointer(url, { signal })));
+    } finally { controller.abort(); }
   };
   const downloadFrom = async (origin, release, controller = new AbortController()) => {
     const { signal } = controller;
@@ -167,7 +169,7 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
         const bytes = await bounded(() => cached.arrayBuffer());
         const digest = await bounded(() => runtime.crypto.subtle.digest("SHA-256", bytes));
         if (Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2,"0")).join("") === release.sha256) return bytes;
-        await cache.delete(key);
+        await bounded(() => cache.delete(key));
       }
     } catch { /* Storage is optional. */ }
     const remember = async bytes => {
@@ -175,7 +177,7 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
         if (!cache) return bytes;
         await bounded(() => cache?.put(key, new Response(bytes, {headers:{"Content-Type":"text/javascript"}})));
         const keys = await bounded(() => cache?.keys());
-        for (const old of (keys ?? []).filter(item => item.url !== key).slice(0, Math.max(0,(keys?.length ?? 0)-3))) await cache.delete(old);
+        for (const old of (keys ?? []).filter(item => item.url !== key).slice(0, Math.max(0,(keys?.length ?? 0)-3))) await bounded(() => cache.delete(old));
       } catch { /* Keep this session usable. */ }
       return bytes;
     };
@@ -224,8 +226,8 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
     try { runtime.localStorage.setItem(storageKey, JSON.stringify(selected)); } catch { /* Storage may be unavailable. */ }
     runtime.console.info(`[Beautiful Lyrics Reborn] ${selected.version} (${selected.sha256.slice(0, 16)})`);
     let checking = false, updateNoticeShown = false, updateNoticeDismissed = false;
-    runtime.setInterval(async () => {
-      if (checking) return;
+    const poll = runtime.setInterval(async () => {
+      if (checking || updateNoticeShown || updateNoticeDismissed) return;
       checking = true;
       try {
         const release = await latest();
@@ -248,6 +250,7 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
             }, "×"));
           noticeKey = snackbar.enqueueSnackbar(notice, { persist: true });
           updateNoticeShown = true;
+          (runtime.clearInterval ?? globalThis.clearInterval)(poll);
         }
       } catch { /* Keep the active version when the update service is unavailable. */ }
       finally { checking = false; }
@@ -259,4 +262,4 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
   }
 }
 
-await startReleaseLoader({"schema":1,"version":"5.4.0","sha256":"096f863b16d2113f0d7ed6c6b2c8d19ef74313370ee1f1a35d3e513e3a94b10d","file":"beautiful-lyrics-reborn.096f863b16d2113f.mjs","fullscreen":{"api":2,"sha256":"2bfb2cce54fca0baa85cb0856e323e56757d5660595d69537a1bf2bd42417616","file":"beautiful-lyrics-reborn-fullscreen.2bfb2cce54fca0ba.mjs","assets":{"nebbia":{"file":"beautiful-lyrics-reborn-nebbia.90c46509adeddec9.json","sha256":"90c46509adeddec9d7ae6c42282e2121aefb1522e85009f1b45f01513ffebd2c"},"cappella":{"file":"beautiful-lyrics-reborn-cappella.74dad26dec89292b.json","sha256":"74dad26dec89292bfca2833b25d175cc1a803d10880923c037dfcd67970f6d76"}}}});
+await startReleaseLoader({"schema":1,"version":"5.4.0","sha256":"fbe04a11122a1cf1096bade647c07c22342783700510533d1c45b89c19ce87d2","file":"beautiful-lyrics-reborn.fbe04a11122a1cf1.mjs","fullscreen":{"api":2,"sha256":"3029e1ad1e4c2ed5f33b3303f929c4c6d4966050b828ae64b6e2fea6d403e9f8","file":"beautiful-lyrics-reborn-fullscreen.3029e1ad1e4c2ed5.mjs","assets":{"nebbia":{"file":"beautiful-lyrics-reborn-nebbia.90c46509adeddec9.json","sha256":"90c46509adeddec9d7ae6c42282e2121aefb1522e85009f1b45f01513ffebd2c"},"cappella":{"file":"beautiful-lyrics-reborn-cappella.74dad26dec89292b.json","sha256":"74dad26dec89292bfca2833b25d175cc1a803d10880923c037dfcd67970f6d76"},"icons":{"file":"beautiful-lyrics-reborn-renderer.5ccf4cc4ecf4b39a.mjs","sha256":"5ccf4cc4ecf4b39abc126b0dd2465fb661e17e78e00699fc27030c78917e0047"},"pixi":{"file":"beautiful-lyrics-reborn-renderer.e13fa321deab4852.mjs","sha256":"e13fa321deab48526a597528c443f359d5c6d2494ba3833a4fa12277730efbbd"},"three":{"file":"beautiful-lyrics-reborn-renderer.2de2b2434e4c5569.mjs","sha256":"2de2b2434e4c55690e32aa19b4345a115561da52af42479869ef853674ab80e8"}}}});

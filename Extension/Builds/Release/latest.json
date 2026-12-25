@@ -1,12 +1,12 @@
 {
   "schema": 1,
   "version": "5.4.0",
-  "sha256": "096f863b16d2113f0d7ed6c6b2c8d19ef74313370ee1f1a35d3e513e3a94b10d",
-  "file": "beautiful-lyrics-reborn.096f863b16d2113f.mjs",
+  "sha256": "fbe04a11122a1cf1096bade647c07c22342783700510533d1c45b89c19ce87d2",
+  "file": "beautiful-lyrics-reborn.fbe04a11122a1cf1.mjs",
   "fullscreen": {
     "api": 2,
-    "sha256": "2bfb2cce54fca0baa85cb0856e323e56757d5660595d69537a1bf2bd42417616",
-    "file": "beautiful-lyrics-reborn-fullscreen.2bfb2cce54fca0ba.mjs",
+    "sha256": "3029e1ad1e4c2ed5f33b3303f929c4c6d4966050b828ae64b6e2fea6d403e9f8",
+    "file": "beautiful-lyrics-reborn-fullscreen.3029e1ad1e4c2ed5.mjs",
     "assets": {
       "nebbia": {
         "file": "beautiful-lyrics-reborn-nebbia.90c46509adeddec9.json",
@@ -15,6 +15,18 @@
       "cappella": {
         "file": "beautiful-lyrics-reborn-cappella.74dad26dec89292b.json",
         "sha256": "74dad26dec89292bfca2833b25d175cc1a803d10880923c037dfcd67970f6d76"
+      },
+      "icons": {
+        "file": "beautiful-lyrics-reborn-renderer.5ccf4cc4ecf4b39a.mjs",
+        "sha256": "5ccf4cc4ecf4b39abc126b0dd2465fb661e17e78e00699fc27030c78917e0047"
+      },
+      "pixi": {
+        "file": "beautiful-lyrics-reborn-renderer.e13fa321deab4852.mjs",
+        "sha256": "e13fa321deab48526a597528c443f359d5c6d2494ba3833a4fa12277730efbbd"
+      },
+      "three": {
+        "file": "beautiful-lyrics-reborn-renderer.2de2b2434e4c5569.mjs",
+        "sha256": "2de2b2434e4c55690e32aa19b4345a115561da52af42479869ef853674ab80e8"
       }
     }
   }

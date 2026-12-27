@@ -6,8 +6,14 @@ const args=process.argv.slice(2),assetsOnly=args.includes('--assets-only'),cdnOn
 const expectedPath=args.includes('--expected')?args[args.indexOf('--expected')+1]:new URL('../Builds/Release/latest.json',import.meta.url);
 const expected=JSON.parse(await readFile(expectedPath,'utf8'));
 const local=args.find(arg=>/^https?:/.test(arg));
-const hosts=local?[local]:['https://beautiful-lyrics-reborn-server.1135746060.workers.dev','https://lyrics.txw.qzz.io','https://lyrics.20050129.xyz'];
+const hosts=local?[local]:['https://lyrics.txw.qzz.io','https://lyrics.20050129.xyz'];
 const cdn='https://cdn.jsdelivr.net/gh/yeahnangua/beautiful-lyrics-reborn@releases/Extension/Builds/Release/';
+let pointerBase = cdn;
+if (args.includes('--cdn-commit')) {
+  const commit = args[args.indexOf('--cdn-commit') + 1];
+  assert.match(commit, /^[a-f0-9]{40}$/);
+  pointerBase = cdn.replace('@releases/', '@' + commit + '/');
+}
 async function get(url) {
  const response = await fetchReleaseFile(url, { cache: 'no-store' });
  assert.equal(response.status, 200, 'HTTP status ' + url);
@@ -21,7 +27,14 @@ async function payload(base,item){
 }
 async function verify(){
  const files=[expected,expected.fullscreen,...Object.values(expected.fullscreen?.assets??{})].filter(Boolean);
- if(cdnOnly){if(!assetsOnly){const pointer=await get(new URL('latest.json',cdn));assert.deepEqual(await pointer.json(),expected)}for(const item of files)await payload(cdn,item);return}
+ if (cdnOnly) {
+   if (!assetsOnly) {
+     const pointer = await get(new URL('latest.json', pointerBase));
+     assert.deepEqual(await pointer.json(), expected);
+   }
+   for (const item of files) await payload(cdn, item);
+   return;
+ }
  for(const host of hosts){
   for(const prefix of ['/Release/','/extension/']){
    const base=new URL(prefix,host);

@@ -18,7 +18,7 @@ async function publication(fail, docker = false){
  const spawnSync=(_bin,args,options={})=>{
   const command=args.join(' ');events.push({command,pointer:JSON.parse(files.get(path.join(directory,'latest.json')).toString()).sha256});
   let stdout='';
-  if(command==='rev-parse HEAD')stdout='source';
+  if(command==='rev-parse HEAD')stdout=options.cwd===root?'source':'a'.repeat(40);
   if(command==='ls-remote origin refs/heads/main')stdout='source\trefs/heads/main';
   if(command.startsWith('show HEAD:'))return {status:0,stdout:Buffer.from('old loader')};
   if(command.includes('Server/Tasks/Deploy.mjs')){deployments++;if(fail==='stage'&&deployments===1)return {status:1};}
@@ -30,6 +30,7 @@ async function publication(fail, docker = false){
  const fetchRelease = async url => {
   const request = new URL(url);
   requests.push(request.href);
+  if (request.hostname === 'purge.jsdelivr.net') return new Response(null, { status: 200 });
   if (request.pathname === '/Release/latest.json') return Response.json(previous);
   if (request.pathname === '/Release/beautiful-lyrics-reborn.mjs') return new Response('await startReleaseLoader(' + JSON.stringify(previous) + ');');
   if (request.pathname === `/Release/${previous.file}`) return new Response('old');
@@ -93,8 +94,10 @@ test('failed promotion verification deploys the previous pointer again',async()=
 test('Docker publication updates the CDN and stable loader without a Worker', async () => {
   const result = await publication(undefined, true);
   assert.equal(result.error, undefined);
-  assert.deepEqual(result.requests, []);
+  assert.deepEqual(result.requests, ['https://purge.jsdelivr.net/gh/yeahnangua/beautiful-lyrics-reborn@releases/Extension/Builds/Release/latest.json']);
   assert.equal(result.deployments, 0);
-  assert.equal(result.events.filter(e => e.command.includes('--cdn-only')).length, 2);
+  const checks = result.events.filter(e => e.command.includes('--cdn-only'));
+  assert.equal(checks.length, 2);
+  assert.equal(checks[1].command, 'Extension/Tasks/VerifyPublishedRelease.mjs --cdn-only --cdn-commit ' + 'a'.repeat(40));
   assert.equal(result.events.at(-1).command, 'push origin HEAD:main');
 });

@@ -64,7 +64,7 @@ jobs:
         working-directory: Extension/Folia
         run: npm ci
 
-      - name: Build and test extension and server
+      - name: Build extension release bundle
         working-directory: Extension
         run: |
           node Tasks/PrepareRelease.mjs

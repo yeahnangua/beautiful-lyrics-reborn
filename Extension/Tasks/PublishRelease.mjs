@@ -16,8 +16,8 @@ const command = (binary, args, cwd = root) => {
   const result = spawnSync(binary, args, { cwd, stdio: 'inherit', env: process.env });
   if (result.error || result.status) throw result.error ?? Error(`${binary} failed (${result.status})`);
 };
-const gitText = args => {
-  const result = spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+const gitText = (args, cwd = root) => {
+  const result = spawnSync('git', args, { cwd, encoding: 'utf8' });
   if (result.status) throw Error(result.stderr);
   return result.stdout.trim();
 };
@@ -121,7 +121,20 @@ if (rollback) {
 await cp(join(directory,'latest.json'),join(target,'latest.json'));
 await writeFile(join(target,'beautiful-lyrics-reborn.mjs'),nextLoader);
 commitRelease(`build: publish ${descriptor.version}`);
-command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', '--cdn-only']);
+const verify = ['Extension/Tasks/VerifyPublishedRelease.mjs', '--cdn-only'];
+if (docker) {
+  // The branch URL can stay cached for hours. Verify the exact commit we pushed
+  // and refresh the mutable pointer used by installed loaders.
+  verify.push('--cdn-commit', gitText(['rev-parse', 'HEAD'], worktree));
+  try {
+    const purge = await fetchReleaseFile('https://purge.jsdelivr.net/gh/yeahnangua/beautiful-lyrics-reborn@releases/Extension/Builds/Release/latest.json', { timeoutMs: 15000 });
+    if (!purge.ok) throw Error('HTTP ' + purge.status);
+    await purge.body?.cancel();
+  } catch (error) {
+    console.warn('jsDelivr may still cache the previous release pointer:', error.message);
+  }
+}
+command(process.execPath, verify);
 // Main keeps the stable Marketplace entry; old hashed files remain for old loaders.
 command('git',['add',`${path}/beautiful-lyrics-reborn.mjs`,`${path}/latest.json`]);
 if (spawnSync('git',['diff','--cached','--quiet'],{cwd:root}).status !== 0) {

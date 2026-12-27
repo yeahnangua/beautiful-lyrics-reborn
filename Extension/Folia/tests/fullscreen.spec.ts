@@ -205,3 +205,14 @@ test('Worker attribution is an ordinary final lyric without a second provider ca
   await expect(page.locator('.folia-static p')).toHaveText(['Last lyric','Lyrics via spicylyrics']);
   await expect(page.locator('.folia-attribution')).toHaveCount(0);
 });
+
+test('Folia keeps fullscreen and close in the playback bar at narrow and desktop widths', async ({ page }) => {
+  await page.goto('/');
+  const row = page.locator('.folia-track');
+  for (const width of [360, 1280]) {
+    await page.setViewportSize({ width, height: 720 });
+    await expect(row.getByRole('button', { name: /Enter fullscreen|Back to cinema/ })).toBeInViewport();
+    await expect(row.getByRole('button', { name: 'Close', exact: true })).toBeInViewport();
+    await expect(page.locator('.folia-top-actions button')).toHaveCount(1);
+  }
+});

@@ -89,6 +89,17 @@ test("reloading Spotify resets update notice dismissal", async () => {
   await reloaded.tick();
   assert.equal(reloaded.notifications.length, 1);
 });
+test("update polls follow the selected fullscreen origin", async () => {
+  const f = fixture();
+  await startReleaseLoader(f.old, f.runtime);
+  for (const route of [domestic, worker]) {
+    f.runtime.__beautifulLyricsRebornOrigin = new URL(route).origin;
+    f.calls.length = 0;
+    await f.tick();
+    assert.deepEqual(f.calls.map(call => call.url), [route + "latest.json"]);
+  }
+});
+
 test("a stale loader uses last successful release when pointer is unavailable", async () => {
   const f = fixture();
   f.stored.set("beautiful-lyrics-reborn:last-release", JSON.stringify(f.fresh));

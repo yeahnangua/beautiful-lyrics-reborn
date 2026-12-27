@@ -1,5 +1,6 @@
 import { Abortable, CreateAbortScope } from "@Universal/Modules/Async.ts"
 import { PluginFetch as fetch } from "@Universal/Modules/Http.ts"
+import { lyricsOrigin } from "../../../AutoUpdate/LyricsOrigin.ts"
 // Spotify Types
 import type { TrackInformationResponse, TrackInformation, TrackReleaseDate } from "../../Types/API/InternalTrackInformation.ts"
 import type TrackMetadata from "../../Types/App/TrackMetadata.ts"
@@ -379,7 +380,7 @@ export let SongLyricsFromCache = false
 export let SongLyrics: (TransformedLyrics | undefined) = undefined
 export let HaveSongLyricsLoaded: boolean = false
 const BuildLyricsRequestURL = (songId: string, songDuration: number, track = SpotifyPlayer.data?.item): string => {
-	const url = new URL(`https://lyrics.txw.qzz.io/lyrics/${encodeURIComponent(songId)}`)
+	const url = new URL(`${lyricsOrigin()}/lyrics/${encodeURIComponent(songId)}`)
 	const metadata = track?.metadata as unknown as (TrackMetadata | undefined)
 
 	const trackName = metadata?.title || track?.name

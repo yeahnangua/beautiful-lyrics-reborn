@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, webcrypto } from 'node:crypto';
 import { createFullscreenLoader } from '../Spices/AutoUpdate/FullscreenLoader.mjs';
+import { lyricsOrigin, lyricsOrigins, selectedLyricsOrigin } from '../Spices/AutoUpdate/LyricsOrigin.ts';
+import { createMetricsClient } from '../Spices/AutoUpdate/MetricsClient.mjs';
 const bytes = new TextEncoder().encode('export const mountFolia = () => {};');
 const hash = createHash('sha256').update(bytes).digest('hex');
 const descriptor = { api: 1, sha256: hash, file: `beautiful-lyrics-reborn-fullscreen.${hash.slice(0,16)}.mjs` };
@@ -17,13 +19,53 @@ test('startup is inert, concurrent clicks share verified load, memory and persis
  assert.deepEqual(f.state(),{imports:0,opens:0});assert.equal(f.calls.length,0);
  const parent=new AbortController();const [a,b]=await Promise.all([load(parent.signal),load(parent.signal)]);
  assert.equal(a.source,'network');assert.equal(b.mountFolia,a.mountFolia);assert.equal(f.state().imports,1);
- await load(parent.signal);assert.equal(f.calls.length,1);
- const second=createFullscreenLoader(descriptor,f.runtime);assert.equal((await second(parent.signal)).source,'cache');assert.equal(f.calls.length,1);
+ await load(parent.signal);assert.equal(f.calls.length,2);
+ const second=createFullscreenLoader(descriptor,f.runtime);assert.equal((await second(parent.signal)).source,'cache');assert.equal(f.calls.length,2);
+});
+
+for (const winner of lyricsOrigins) {
+  test('verified fullscreen body selects ' + winner + ' for future requests and cache hits', async () => {
+    const bodies = new Map(lyricsOrigins.map(origin => [origin, Promise.withResolvers()]));
+    const f = fixture(async url => ({ ok: true, arrayBuffer: () => bodies.get(new URL(url).origin).promise }));
+    const metrics = createMetricsClient(Object.assign(f.runtime, { setInterval() {}, clearInterval() {} }));
+    metrics.emit('session');
+    const load = createFullscreenLoader(descriptor, f.runtime);
+    const signal = new AbortController().signal;
+    const pending = load(signal);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(f.calls.map(([url]) => new URL(url).origin), lyricsOrigins);
+    assert.equal(selectedLyricsOrigin(f.runtime), undefined);
+    bodies.get(winner).resolve(bytes);
+    await pending;
+    const [loser, options] = f.calls.find(([url]) => new URL(url).origin !== winner);
+    assert.ok(options.signal.aborted);
+    bodies.get(new URL(loser).origin).resolve(bytes);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(lyricsOrigin(f.runtime), winner);
+    await metrics.flush();
+    assert.equal(f.calls.at(-1)[0], winner + '/metrics');
+    metrics.destroy();
+    const reopened = fixture(() => assert.fail('unexpected download'), f.cache.get(descriptor.file));
+    assert.equal((await createFullscreenLoader(descriptor, reopened.runtime)(signal)).source, 'cache');
+    assert.equal(selectedLyricsOrigin(reopened.runtime), winner);
+  });
+}
+
+test('bad mirror bytes and untrusted cached origins cannot select a credential destination', async () => {
+  const f = fixture(async url => new Response(url.startsWith(lyricsOrigins[0]) ? 'bad' : bytes));
+  const signal = new AbortController().signal;
+  await createFullscreenLoader(descriptor, f.runtime)(signal);
+  assert.equal(selectedLyricsOrigin(f.runtime), lyricsOrigins[1]);
+  const cached = new Response(bytes, { headers: { 'X-Lyrics-Origin': 'https://example.test' } });
+  const next = fixture(() => assert.fail('unexpected download'), cached);
+  await createFullscreenLoader(descriptor, next.runtime)(signal);
+  assert.equal(lyricsOrigin(next.runtime), lyricsOrigins[0]);
 });
 test('corrupt cache and mirror bytes are rejected; verified CDN fallback is cached',async()=>{
  const f=fixture(async url=>new Response(url.includes('jsdelivr')?bytes:'corrupt'),new Response('corrupt'));
  const loaded=await createFullscreenLoader(descriptor,f.runtime)(new AbortController().signal);
  assert.equal(loaded.source,'network');assert.equal(f.calls.length,3);assert.equal(f.state().imports,1);
+ assert.equal(selectedLyricsOrigin(f.runtime), undefined);
  assert.ok(f.calls.every(([,options])=>!options.headers?.['User-Agent']));
 });
 test('cancellation aborts both mirrors and prevents import; a later opening can retry',async()=>{

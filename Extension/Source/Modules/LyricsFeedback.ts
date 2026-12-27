@@ -1,5 +1,6 @@
 import { Maid } from "@Universal/Modules/Maid.ts"
 import { PluginFetch as fetch } from "@Universal/Modules/Http.ts"
+import { lyricsOrigin } from "../../Spices/AutoUpdate/LyricsOrigin.ts"
 import { CreateAbortScope } from "@Universal/Modules/Async.ts"
 import { Song, SongDetails, SongLyrics, SongProviderLyrics, SongLyricsFromCache, HaveSongLyricsLoaded, SongChanged, SongLyricsLoaded, Timestamp } from "@Spices/Spicetify/Services/Player/mod.ts"
 import { Spotify, SpotifyPlayer } from "@Spices/Spicetify/Services/Session.ts"
@@ -79,7 +80,7 @@ export const BindLyricsFeedbackButton = (container: HTMLElement, maid: Maid) => 
       const fields = new FormData(form)
       const scope = CreateAbortScope(15_000, controller.signal)
       try {
-        const response = await fetch("https://lyrics.txw.qzz.io/reports", { method: "POST", headers: { "Content-Type": "application/json" }, signal: scope.Signal,
+        const response = await fetch(lyricsOrigin() + "/reports", { method: "POST", headers: { "Content-Type": "application/json" }, signal: scope.Signal,
           body: JSON.stringify({ ...captured, category: fields.get("category"), description: fields.get("description"), email: fields.get("email") }) })
         if (response.status === 429) {
           status.textContent = t.rateLimited

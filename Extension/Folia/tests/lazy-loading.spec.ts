@@ -20,10 +20,17 @@ test('verified renderer modules load on demand and survive mode switches and rel
   test.setTimeout(90000);
   await page.setViewportSize({ width: 800, height: 600 });
   await serveAssets({ page });
-  await page.route(asset, route => route.fulfill({ contentType: 'text/javascript', body: bytes }));
+  await page.route(asset, route => route.request().url().startsWith('https://lyrics.20050129.xyz/')
+    ? route.fulfill({ contentType: 'text/javascript', body: bytes })
+    : route.abort());
   const requests: string[] = [];
+  const origins = new Set<string>();
   page.on('request', request => {
-    if (request.url().includes('-renderer.')) requests.push(new URL(request.url()).pathname.split('/').at(-1)!);
+    if (request.url().includes('-renderer.')) {
+      const url = new URL(request.url());
+      origins.add(url.origin);
+      requests.push(url.pathname.split('/').at(-1)!);
+    }
   });
   await prepare(page);
   await open(page);
@@ -40,6 +47,7 @@ test('verified renderer modules load on demand and survive mode switches and rel
   await mode.selectOption('hanabi');
   await expect(page.locator('[data-visualizer-style="hanabi"] canvas').first()).toBeVisible({ timeout: 30000 });
   expect(requests).toEqual([assets.three.file, assets.pixi.file, assets.icons.file]);
+  expect([...origins]).toEqual(['https://lyrics.20050129.xyz']);
   await close(page);
   await page.reload();
   await expect.poll(() => page.evaluate(() => !!(window as any).testFolia)).toBe(true);

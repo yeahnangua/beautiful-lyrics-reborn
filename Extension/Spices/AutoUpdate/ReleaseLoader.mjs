@@ -25,6 +25,11 @@ export async function startReleaseLoader(fallback, runtime = globalThis) {
     return release;
   };
   const latest = async () => {
+    // This standalone loader cannot import the main bundle's origin helper.
+    const selected = runtime.__beautifulLyricsRebornOrigin;
+    if (selected === new URL(base).origin || selected === new URL(domestic).origin) {
+      return readPointer(selected + "/Release/latest.json");
+    }
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]);
     try {

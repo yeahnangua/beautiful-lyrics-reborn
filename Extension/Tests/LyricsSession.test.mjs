@@ -30,6 +30,26 @@ function fixture(overrides = {}) {
   return { client, sessions, lyrics, advance: ms => { time += ms; }, setToken: token => { spotifyToken = token; }, invalidations: () => invalidations };
 }
 
+test("session and lyrics requests use the current verified route even for a previously built URL", async t => {
+  const backup = "https://lyrics.20050129.xyz";
+  const gate = deferred();
+  const app = fixture({ session: (_request, count) => count === 1 ? gate.promise : undefined });
+  t.after(() => { delete globalThis.__beautifulLyricsRebornOrigin; });
+  globalThis.__beautifulLyricsRebornOrigin = "https://example.test";
+  const loading = app.client(url);
+  await flush();
+  assert.equal(app.sessions[0].url, "https://lyrics.txw.qzz.io/auth/lyrics-session");
+  globalThis.__beautifulLyricsRebornOrigin = backup;
+  gate.resolve(Response.json({ token: "session", expiresAt: 1_800_000_300_000 }));
+  await loading;
+  const expected = backup + "/lyrics/track?track_name=Song&artist_name=Artist";
+  assert.equal(app.lyrics[0].url, expected);
+  app.setToken("updated");
+  await app.client(expected);
+  assert.equal(app.sessions[1].url, backup + "/auth/lyrics-session");
+  assert.equal(app.lyrics[1].url, expected);
+});
+
 test("current song and two prefetches share one exchange and reuse the in-memory session", async () => {
   const gate = deferred();
   const app = fixture({ session: (_request, _number, now) => gate.promise.then(() => Response.json({ token: "shared-session", expiresAt: now + LyricsSessionLifetimeMs })) });

@@ -1,3 +1,5 @@
+import { lyricsOrigin } from "./LyricsOrigin.ts";
+
 // Fixed dimensions only; events never contain song, account, token or session identifiers.
 export function createMetricsClient(runtime = globalThis, version = "unknown", getBuild) {
   let queue = [], sending = false, stopped = false;
@@ -9,7 +11,7 @@ export function createMetricsClient(runtime = globalThis, version = "unknown", g
     const events = build ? batch.map(event => ({ ...event, build })) : batch;
     sending = true;
     try {
-      await runtime.fetch("https://lyrics.txw.qzz.io/metrics", {
+      await runtime.fetch(lyricsOrigin(runtime) + "/metrics", {
         method: "POST", headers: { "Content-Type": "application/json", "User-Agent": "beautiful-lyrics-reborn" },
         body: JSON.stringify({ schema: 1, events }), keepalive: leaving,
         signal: AbortSignal.timeout(5000), credentials: "omit",

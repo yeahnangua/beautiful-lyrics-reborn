@@ -72,7 +72,9 @@ a pointer that advertises an asset from an unfinished upload.
 ## Runtime behavior
 
 The loader fetches `https://lyrics.txw.qzz.io/Release/latest.json` on startup
-with `cache: "no-store"`. Version checks prefer this static origin and use the domestic/CDN fallbacks when unavailable.
+with `cache: "no-store"` alongside the alternate and CDN pointers. Once the fullscreen
+runtime selects a verified domain, the updated loader polls only that domain's
+`/Release/latest.json`. Existing installations need a loader refresh for this polling change.
 This path is excluded from `run_worker_first`, so Cloudflare static assets answer it
 without invoking (or billing) the Worker; its headers come from `Extension/Builds/_headers`.
 Static assets only answer GET/HEAD, so the request must not carry custom headers that

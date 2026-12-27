@@ -1,9 +1,9 @@
 import { Abortable, CreateAbortScope } from "../../../../Universal/Modules/Async.ts";
 import { PluginFetch } from "../../../../Universal/Modules/Http.ts";
+import { lyricsOrigin, lyricsOrigins } from "../../AutoUpdate/LyricsOrigin.ts";
 import { LyricsSessionPath, LyricsSessionHeader, LyricsSessionLifetimeMs, RetryAfterSeconds,
   type LyricsSession, type LyricsAuthErrorCode } from "../../../../Universal/Modules/LyricsSession.ts";
 
-const apiOrigin = "https://lyrics.txw.qzz.io";
 const refreshAheadMs = 30_000;
 export class LyricsSessionError extends Error {
   readonly status: number;
@@ -59,7 +59,7 @@ export function createLyricsSessionClient({ getSpotifyToken, getSpotifyClient, i
         checkCooldown();
         const client = getSpotifyClient();
         if (!client?.appPlatform || !client.appVersion) throw new LyricsSessionError(400, "invalid_spotify_client");
-        const response = await fetchImpl(apiOrigin + LyricsSessionPath, {
+        const response = await fetchImpl(lyricsOrigin() + LyricsSessionPath, {
           method: "POST", cache: "no-store", credentials: "omit", redirect: "error",
           headers: { Authorization: `Bearer ${spotifyToken}`, "X-Spotify-App-Platform": client.appPlatform,
             "X-Spotify-App-Version": client.appVersion }, signal: scope.Signal
@@ -100,7 +100,7 @@ export function createLyricsSessionClient({ getSpotifyToken, getSpotifyClient, i
 
   return async function fetchLyrics(url: string, init: RequestInit = {}): Promise<Response> {
     const destination = new URL(url);
-    if (destination.origin !== apiOrigin || !/^\/lyrics\/[^/]+$/.test(destination.pathname)) throw new Error("Invalid lyrics API destination");
+    if (!lyricsOrigins.some(origin => origin === destination.origin) || !/^\/lyrics\/[^/]+$/.test(destination.pathname)) throw new Error("Invalid lyrics API destination");
     const signal = init.signal ?? new AbortController().signal;
     let refreshedSpotify = false;
     let refreshedSession = false;
@@ -126,7 +126,9 @@ export function createLyricsSessionClient({ getSpotifyToken, getSpotifyClient, i
       const headers = new Headers(init.headers);
       headers.set("Authorization", `Bearer ${spotifyToken}`);
       headers.set(LyricsSessionHeader, session.token);
-      const response = await fetchImpl(url, { ...init, method: "GET", body: null,
+      // Fullscreen may have finished downloading during the session exchange.
+      const target = lyricsOrigin() + destination.pathname + destination.search;
+      const response = await fetchImpl(target, { ...init, method: "GET", body: null,
         cache: "no-store", credentials: "omit", redirect: "error", headers, signal });
       signal.throwIfAborted();
       if (response.status !== 401 && response.status !== 429) return response;

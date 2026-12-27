@@ -1,8 +1,9 @@
+import { lyricsOrigins, selectedLyricsOrigin } from '../../Spices/AutoUpdate/LyricsOrigin.ts';
+
 export type Asset = { file: string; sha256: string }
 
 const releaseOrigins = [
-  'https://lyrics.txw.qzz.io/Release/',
-  'https://lyrics.20050129.xyz/Release/',
+  ...lyricsOrigins.map(origin => origin + '/Release/'),
   'https://cdn.jsdelivr.net/gh/yeahnangua/beautiful-lyrics-reborn@releases/Extension/Builds/Release/',
 ];
 
@@ -37,7 +38,9 @@ export async function loadVerifiedAsset(asset: Asset, name: string): Promise<str
       catch { await bounded(() => cache!.delete(key)); }
     }
   } catch { /* A restricted cache still allows a network load. */ }
-  for (const base of releaseOrigins) {
+  const selected = selectedLyricsOrigin();
+  const routes = selected ? [selected + '/Release/'] : releaseOrigins;
+  for (const base of routes) {
     try {
       const text = await verifiedText(await fetch(base + asset.file, { signal: AbortSignal.timeout(10_000) }), asset);
       if (cache) {

@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { stripTypeScriptTypes } from 'node:module';
 import { createAccessTokenProvider, getPlatformToken } from '../Spices/Spicetify/Services/AccessToken.ts';
 import { LyricsSessionError } from '../Spices/Spicetify/Services/LyricsSession.ts';
+import { lyricsOrigin } from '../Spices/AutoUpdate/LyricsOrigin.ts';
 import { getTrackIsrc, resolveTrackIsrc } from '../Spices/Spicetify/Services/TrackInformation.ts';
 import { Abortable, CreateAbortScope, Delay } from '../../Universal/Modules/Async.ts';
 import { Revision } from '../../Universal/Modules/Revision.ts';
@@ -611,7 +612,7 @@ test('source policy matches platform and actual type across transports and refre
 test('actual policy query handles errors, validates payloads, and bounds stalled bodies to two seconds',async()=>{
  const code=await read('../Spices/Spicetify/Services/Player/LyricsPolicy.ts');
  const raw={Type:'Syllable',Source:{Provider:'qqmusic',Transport:'direct'}};
- const query=fetch=>evaluate(code,{fetch,Abortable,CreateAbortScope},'ShouldRefreshCachedLyrics');
+ const query=fetch=>evaluate(code,{fetch,Abortable,CreateAbortScope,lyricsOrigin},'ShouldRefreshCachedLyrics');
  const parent=new AbortController();
  let requests=0;
  const good=query(async(url,options)=>{requests++;assert.equal(url,'https://lyrics.txw.qzz.io/lyrics-policy/songA');assert.equal(options.cache,'no-store');assert.equal(options.headers,undefined);return Response.json({blocks:[{provider:'qqmusic',lyricsType:'Syllable'}]})});
@@ -638,7 +639,7 @@ test('actual loader removes only blocked track caches, retains unaffected/restor
    if(url.includes('/lyrics-policy/'))return {ok:true,json:async()=>({blocks:await blocks})};
    assert.equal(options.headers['X-Spotify-App-Platform'],'Win32_x86_64');return Response.json(fresh);
   };
-  const shouldRefresh=evaluate(policyCode,{fetch,Abortable,CreateAbortScope},'ShouldRefreshCachedLyrics');
+  const shouldRefresh=evaluate(policyCode,{fetch,Abortable,CreateAbortScope,lyricsOrigin},'ShouldRefreshCachedLyrics');
   const state=evaluate('let Song=initialSong,SongLyrics,SongProviderLyrics,SongLyricsFromCache=false,HaveSongLyricsLoaded=false;'+loader,
    {initialSong:{Type:'Streamed',Id:'songA'},PlayerMaid:{Give(){}},SpotifyPlayer:{data:{nextItems:[]}},ShouldRefreshCachedLyrics:shouldRefresh,FetchLyrics:fetch,
     ProviderLyricsStore:{GetItem:async()=>structuredClone(raw),DeleteItem:async id=>{deleted.push('raw:'+id)},SetItem:async(id,value)=>{cached.push(value)}},

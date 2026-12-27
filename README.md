@@ -187,9 +187,11 @@ instead of executing two releases in the same session. Existing installs need to
 refresh the loader once to enable the domestic route. This is a network fallback, not a
 guarantee of offline operation. Local development installs remain offline bundles.
 
-The fullscreen runtime loads on first entry. The primary route gets a 1.5-second
-head start, and a failed or slow download starts the alternate route. Cappella
-images and Nebbia stroke data load separately when their modes need them.
+On first fullscreen entry, both domains download the runtime in parallel. The
+first complete download to pass SHA-256 verification selects the domain for
+subsequent API requests, fullscreen assets and update checks. Loading the
+verified runtime from cache restores that selection. If both downloads fail,
+jsDelivr can supply the runtime and API requests default to the primary domain.
 
 Publishing also requires deploying the Worker and its release assets together.
 See [the publishing guide](docs/spicetify-marketplace-publishing.md) for CI secrets,

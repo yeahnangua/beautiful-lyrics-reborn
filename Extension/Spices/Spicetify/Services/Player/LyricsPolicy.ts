@@ -1,5 +1,6 @@
 import { Abortable, CreateAbortScope } from "@Universal/Modules/Async.ts"
 import { PluginFetch as fetch } from "@Universal/Modules/Http.ts"
+import { lyricsOrigin } from "../../../AutoUpdate/LyricsOrigin.ts"
 import type { LyricsProvenance } from "@Universal/Types/Lyrics.ts"
 
 type CachedLyrics = LyricsProvenance & { Type: "Syllable" | "Line" | "Static" }
@@ -20,7 +21,7 @@ export const ShouldRefreshCachedLyrics = async (spotifyId: string, lyrics: Cache
     if (!pending) {
       const scope = CreateAbortScope(2000)
       pending = Abortable(scope.Signal, async () => {
-      const response = await fetch(`https://lyrics.txw.qzz.io/lyrics-policy/${encodeURIComponent(spotifyId)}`, {
+      const response = await fetch(`${lyricsOrigin()}/lyrics-policy/${encodeURIComponent(spotifyId)}`, {
         cache: "no-store", signal: scope.Signal
       })
       if (!response.ok) throw new Error("Source policy unavailable")

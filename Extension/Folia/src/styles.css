@@ -10,7 +10,7 @@
 .folia-app button { cursor: pointer; }
 .folia-app button:disabled { opacity: .35; cursor: default; }
 .folia-app button:focus-visible, .folia-app input:focus-visible, .folia-app select:focus-visible { outline: 2px solid #a1a1aa; outline-offset: 3px; }
-.folia-top-actions { position: absolute; top: 20px; right: 24px; z-index: 80; display: flex; gap: 8px; direction: ltr; }
+.folia-top-actions { position: absolute; top: 56px; right: 24px; z-index: 80; display: flex; gap: 8px; direction: ltr; }
 .folia-top-actions button { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 100%; background: #09090b70; backdrop-filter: blur(16px); }
 .folia-top-actions button:hover { background: #ffffff20; }
 .folia-controls { position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 60; padding: 12px 18px; border-radius: 30px; border: 1px solid #ffffff18; background: #09090b90; box-shadow: 0 12px 48px #0004; backdrop-filter: blur(24px); direction: ltr; }
@@ -31,7 +31,7 @@
 .folia-progress { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #b4b4bd; padding-top: 8px; }
 .folia-progress input { flex: 1; width: 0; }
 .folia-app input[type="range"] { height: 14px; accent-color: #e4e4e7; cursor: pointer; }
-.folia-panel { position: absolute; right: 20px; top: 76px; bottom: 180px; width: min(360px, calc(100vw - 40px)); z-index: 90; padding: 24px; overflow: auto; border-radius: 24px; background: #18181bf5; box-shadow: 0 16px 80px #0007; border: 1px solid #ffffff18; font-size: 14px; backdrop-filter: blur(24px); }
+.folia-panel { position: absolute; right: 20px; top: 104px; bottom: 180px; width: min(360px, calc(100vw - 40px)); z-index: 90; padding: 24px; overflow: auto; border-radius: 24px; background: #18181bf5; box-shadow: 0 16px 80px #0007; border: 1px solid #ffffff18; font-size: 14px; backdrop-filter: blur(24px); }
 .folia-panel-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
 .folia-panel h2 { font-size: 18px; font-weight: 600; }
 .folia-panel-header button { padding: 6px; }
@@ -59,7 +59,7 @@
 .folia-static p { margin: 24px 0; white-space: pre-wrap; }
 .folia-static small { font-size: 12px; color: #a1a1aa; }
 .folia-failure { position: absolute; top: 24px; left: 50%; transform: translateX(-50%); z-index: 85; padding: 10px 18px; border-radius: 14px; background: #18181bcc; font-size: 12px; }
-@media (max-width: 700px) { .folia-transport { flex-wrap: wrap; gap: 4px; } .folia-panel { bottom: 210px; padding: 18px; } .folia-controls { bottom: 16px; } .folia-volume input { width: 54px; } }
+@media (max-width: 700px) { .folia-transport { flex-wrap: wrap; gap: 4px; } .folia-panel { bottom: 210px; padding: 18px; } .folia-controls { bottom: 16px; } .folia-track { gap: 6px; } .folia-volume input { width: 54px; } }
 
 .folia-attribution { padding-top: 8px; font-size: 11px; color: #a1a1aa; text-align: center; overflow-wrap: anywhere; }
 .folia-attribution a { display: inline-block; padding: 2px 5px; color: #e4e4e7; border-radius: 6px; text-decoration: underline; }

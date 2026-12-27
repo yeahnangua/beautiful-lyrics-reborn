@@ -18,8 +18,6 @@ export function Controls({ player, time, actions, panel }: { player: PlayerSnaps
   return <>
     <div className="folia-top-actions">
       {button(t('settings'), <Settings2 size={20} />, () => panel('settings'))}
-      {button(t(player.fullscreen ? 'exitFullscreen' : 'enterFullscreen'), player.fullscreen ? <Minimize size={20} /> : <Maximize size={20} />, actions.toggleFullscreen)}
-      {button(t('close'), <X size={20} />, actions.close)}
     </div>
     <motion.div className="folia-controls" initial={false} animate={{ width: expanded ? 'min(780px, calc(100vw - 40px))' : 'min(580px, calc(100vw - 40px))' }}
       transition={reduceMotion ? { duration: 0 } : { type: 'spring', stiffness: 280, damping: 24 }} onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocusCapture={() => setFocused(true)}
@@ -27,6 +25,8 @@ export function Controls({ player, time, actions, panel }: { player: PlayerSnaps
       <div className="folia-track">
         <img src={player.coverUrl} alt="" /><div><strong>{player.title}</strong><span>{player.artist}</span></div>
         {button(t(player.playing ? 'pause' : 'play'), player.playing ? <Pause size={20} /> : <Play size={20} />, actions.togglePlay)}
+        {button(t(player.fullscreen ? 'exitFullscreen' : 'enterFullscreen'), player.fullscreen ? <Minimize size={20} /> : <Maximize size={20} />, actions.toggleFullscreen)}
+        {button(t('close'), <X size={20} />, actions.close)}
       </div>
       <div className="folia-expanded" aria-hidden={!expanded} inert={!expanded}>
         <div className="folia-transport">

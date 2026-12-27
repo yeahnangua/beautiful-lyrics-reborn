@@ -144,12 +144,12 @@ export type WorkerEnv = FeedbackEnv & MetricsEnv & LyricsAuthEnv & {
   STATS_LIMITER?: RateLimit;
   LYRICS_POLICY_LIMITER?: RateLimit;
   LYRICS_REFRESH_LIMITER?: RateLimit;
-  RELEASE_ASSETS?: Fetcher;
+  RELEASE_ASSETS?: Pick<Fetcher, "fetch">;
   STATS?: AnalyticsEngineDataset;
   STATS_ACCOUNT_ID?: string;
   STATS_API_TOKEN?: string;
   SPICY_LYRICS_KEY?: string;
-  LYRICS_CACHE_MODE?: "workers-cache" | "off";
+  LYRICS_CACHE_MODE?: "workers-cache" | "local" | "off";
 };
 
 function recordOutcome(env: WorkerEnv, lyrics: BeautifulLyrics | undefined): void {
@@ -189,6 +189,10 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
   }
 
   const { data } = (await response.json()) as { data: { outcome: string; n: number }[] };
+  return statisticsResponse(days, data, await detailed);
+}
+
+export function statisticsResponse(days: number, data: { outcome: string; n: number }[], metrics: { available: boolean }) {
   const counts: Record<string, number> = { syllable: 0, line: 0, static: 0, none: 0 };
   for (const row of data) {
     counts[row.outcome] = (counts[row.outcome] ?? 0) + Number(row.n);
@@ -201,15 +205,17 @@ async function statsResponse(env: WorkerEnv, url: URL): Promise<Response> {
     ])
   );
 
-  const metrics = await detailed;
   const result = jsonResponse({ days, total, ...stats, metrics });
   result.headers.set("Cache-Control", metrics.available ? "public, max-age=600" : "no-store");
   return result;
 }
 
-export type WorkerOptions = { origin?: (env: WorkerEnv, ctx?: ExecutionContext) => OriginBinding };
+export type WorkerOptions = {
+  origin?: (env: WorkerEnv, ctx?: ExecutionContext) => OriginBinding;
+  statistics?: (days: number) => Response;
+};
 
-export function createWorker(service: LyricsService, auth = createLyricsAuth(), options: WorkerOptions = {}): ExportedHandler<WorkerEnv> {
+export function createWorker(service: LyricsService, auth = createLyricsAuth(), options: WorkerOptions = {}) {
   // The standalone handler is also usable in Node tests. The deployment adapter
   // supplies the real ctx.exports binding; this direct transport has no cache.
   const directOrigin = createLyricsOrigin(service);
@@ -269,7 +275,8 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
       }
 
       if (request.method === "GET" && url.pathname === "/stats") {
-        try { return await cachedStatistics(request, env.STATS_LIMITER, target => statsResponse(env, target)); }
+        try { return await cachedStatistics(request, env.STATS_LIMITER, async target =>
+          options.statistics?.(statisticsDays(target)) ?? statsResponse(env, target)); }
         catch { return new Response("Statistics unavailable", { status: 503, headers: { ...corsHeaders, "Cache-Control": "no-store" } }); }
       }
 
@@ -434,7 +441,7 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
 
       return jsonResponse(appendAttributionLyric(lyrics, metadata?.durationSeconds), { ...lyricsResponseHeaders, ...cacheHeaders });
     }
-  };
+  } satisfies ExportedHandler<WorkerEnv>;
 }
 
 export default createWorker(defaultService);

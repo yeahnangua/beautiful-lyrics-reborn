@@ -1,7 +1,7 @@
 import { withSource, recordMatch } from "./matched-title";
 import { contextFetch, getFetchContext, recordUpstreamResult } from "./request";
 import { convertSpotifyLyricsPayload } from "../convert/spotify";
-import type { BeautifulLyrics, SpotifyClientContext, SpotifyProvider, TrackMetadata } from "../types";
+import type { BeautifulLyrics, RequestContext, SpotifyClientContext, SpotifyProvider, TrackMetadata } from "../types";
 
 type FetchLike = typeof fetch;
 
@@ -203,8 +203,10 @@ function createSpotifyProviderImplementation(fetchImpl: FetchLike = fetch): Spot
 export const spotifyProvider = createSpotifyProvider();
 
 export function createSpotifyProvider(fetchImpl: typeof fetch = fetch): SpotifyProvider {
+  const providerFor = (context?: RequestContext) =>
+    createSpotifyProviderImplementation(contextFetch(fetchImpl, context, { preserveUserAgent: true }));
   return {
-    getLyrics: (id, token, client, context) => createSpotifyProviderImplementation(contextFetch(fetchImpl, context)).getLyrics(id, token, client),
-    getTrackMetadata: (id, token, client, context) => createSpotifyProviderImplementation(contextFetch(fetchImpl, context)).getTrackMetadata(id, token, client),
+    getLyrics: (id, token, client, context) => providerFor(context).getLyrics(id, token, client),
+    getTrackMetadata: (id, token, client, context) => providerFor(context).getTrackMetadata(id, token, client),
   };
 }

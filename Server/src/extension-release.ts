@@ -1,5 +1,5 @@
 /** Serve assets from the same Worker deployment, never a mutable GitHub/CDN URL. */
-export async function extensionReleaseResponse(request: Request, assets?: Fetcher): Promise<Response> {
+export async function extensionReleaseResponse(request: Request, assets?: Pick<Fetcher, "fetch">): Promise<Response> {
   const url = new URL(request.url);
   const file = url.pathname.slice("/extension/".length);
   const latest = file === "latest.json";

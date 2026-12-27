@@ -173,3 +173,8 @@ Extension/Folia/dist-inline/
 Extension/Folia/test-results/
 Extension/Folia/playwright-report/
 Extension/Builds/Offline/
+
+# Standalone lyrics server
+/.wrangler/
+Server/dist/
+Server/data/

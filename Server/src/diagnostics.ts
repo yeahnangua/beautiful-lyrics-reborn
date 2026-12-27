@@ -1,3 +1,4 @@
+import type { Database } from "./database";
 import type { BeautifulLyrics, RequestDiagnostics } from "./types";
 import { providerName } from "./source-policy";
 import { unpackOrigin } from "./origin-storage";
@@ -76,7 +77,7 @@ export async function sha256(value: string): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
   return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
 }
-export async function hydrateOriginDiagnostics(db: D1Database, record: RequestDiagnostics): Promise<RequestDiagnostics> {
+export async function hydrateOriginDiagnostics(db: Database, record: RequestDiagnostics): Promise<RequestDiagnostics> {
   if (!record.originRunId) return record;
   const { origin: snapshot, ...request } = record;
   try {
@@ -86,7 +87,7 @@ export async function hydrateOriginDiagnostics(db: D1Database, record: RequestDi
   } catch { /* Missing diagnostics must not make an otherwise readable report fail. */ }
   return { ...request, originStatus: "unavailable" };
 }
-export async function loadDiagnostics(db: D1Database, id: string): Promise<RequestDiagnostics | null> {
+export async function loadDiagnostics(db: Database, id: string): Promise<RequestDiagnostics | null> {
   const row = await db.prepare("SELECT data FROM lyric_requests WHERE id=?").bind(id).first<{ data: string }>();
   if (!row) return null;
   const record = JSON.parse(row.data) as RequestDiagnostics;
@@ -98,7 +99,7 @@ export async function loadDiagnostics(db: D1Database, id: string): Promise<Reque
 const cleanupBatchesPerDay = 3;
 const diagnosticBatchSize = 1000;
 
-export async function cleanupFeedback(db: D1Database | undefined, now = Date.now()): Promise<void> {
+export async function cleanupFeedback(db: Database | undefined, now = Date.now()): Promise<void> {
   if (!db) return;
   // Short-lived counters must not compete with the bounded historical log cleanup.
   await db.batch([

@@ -1,3 +1,4 @@
+import type { Database } from "./database";
 import { lyricsTypes, sourceProviders, validSpotifyId } from "./source-policy";
 import type { BeautifulLyrics } from "./types";
 
@@ -11,7 +12,7 @@ const publicRule = (row: BlockRow) => ({ id: row.id, spotifyId: row.spotify_id, 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const invalid = (message: string): never => { throw new SourceBlockError(400, message); };
 
-export async function listSourceBlocks(db: D1Database, url: URL) {
+export async function listSourceBlocks(db: Database, url: URL) {
   const filters: string[] = [];
   const values: (string | number)[] = [];
   const add = (sql: string, ...args: (string | number)[]) => { filters.push(sql); values.push(...args); };
@@ -38,7 +39,7 @@ export async function listSourceBlocks(db: D1Database, url: URL) {
   return { items: items.map(publicRule), nextCursor: rows.results.length > 50 && last ? `${last.created_at}|${last.id}` : null };
 }
 
-export async function sourceBlockDetail(db: D1Database, id: string) {
+export async function sourceBlockDetail(db: Database, id: string) {
   const row = await db.prepare("SELECT * FROM source_blocks WHERE id=?").bind(id).first<BlockRow>();
   if (!row) throw new SourceBlockError(404, "Source block not found");
   const history = await db.prepare("SELECT id,created_at,enabled,reason,report_id FROM source_block_history WHERE block_id=? ORDER BY created_at,id")
@@ -47,7 +48,7 @@ export async function sourceBlockDetail(db: D1Database, id: string) {
     enabled: item.enabled === 1, reason: item.reason, reportId: item.report_id })) };
 }
 
-export async function putSourceBlock(db: D1Database, input: Record<string, unknown>) {
+export async function putSourceBlock(db: Database, input: Record<string, unknown>) {
   const { spotifyId, provider, lyricsType, enabled, reason, reportId } = input;
   if (typeof spotifyId !== "string" || !validSpotifyId(spotifyId)) invalid("Invalid Spotify ID");
   if (typeof provider !== "string" || !sourceProviders.includes(provider as typeof sourceProviders[number])) invalid("Invalid provider");

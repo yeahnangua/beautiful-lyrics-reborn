@@ -1,5 +1,4 @@
 import { Abortable, CreateAbortScope } from "../../Universal/Modules/Async";
-import { PluginFetch } from "../../Universal/Modules/Http";
 import { clientNetwork } from "./request-boundaries";
 import { LyricsSessionHeader, LyricsSessionLifetimeMs, RetryAfterSeconds,
   type LyricsSession, type LyricsAuthErrorCode } from "../../Universal/Modules/LyricsSession";
@@ -169,7 +168,8 @@ async function verifySpotifyLyrics(fetchImpl: typeof fetch, request: Request, ac
   throw new AuthError(503, "auth_unavailable");
 }
 
-export function createLyricsAuth(fetchImpl: typeof fetch = PluginFetch, now = Date.now) {
+// Spotify can reject the project-specific User-Agent on server egress.
+export function createLyricsAuth(fetchImpl: typeof fetch = fetch, now = Date.now) {
   return {
     async session(request: Request, env: LyricsAuthEnv): Promise<Response> {
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: lyricsResponseHeaders });

@@ -1,3 +1,4 @@
+import type { Database } from "./database";
 import { adminHtml } from "./admin";
 import { hydrateOriginDiagnostics, loadDiagnostics, sha256 } from "./diagnostics";
 import { sourceProviders } from "./source-policy";
@@ -6,7 +7,7 @@ import { listSourceBlocks, putSourceBlock, sourceBlockDetail, SourceBlockError }
 import { clientNetwork } from "./request-boundaries";
 
 export type FeedbackEnv = {
-  FEEDBACK_DB?: D1Database;
+  FEEDBACK_DB?: Database;
   ADMIN_PASSWORD?: string;
   ADMIN_SESSION_SECRET?: string;
   REPORT_INGRESS_LIMITER?: RateLimit;
@@ -120,7 +121,7 @@ async function ingress(request: Request, limiter: RateLimit | undefined): Promis
   if (!limiter) throw new HttpError(503, "Request limiter unavailable");
   if (!(await limiter.limit({ key: clientNetwork(request) })).success) throw new HttpError(429, "Too many requests; retry in a minute");
 }
-async function rateLimit(db: D1Database, request: Request, kind: string, limit = 5): Promise<void> {
+async function rateLimit(db: Database, request: Request, kind: string, limit = 5): Promise<void> {
   const key = await sha256(kind + ":" + (kind.endsWith("-global") ? "all" : clientNetwork(request)));
   const minute = Math.floor(Date.now() / 60000);
   const row = await db.prepare(`INSERT INTO rate_limits(key,minute,count) VALUES(?,?,1)
@@ -142,7 +143,7 @@ const cookieName = "__Host-lyrics_admin";
 function cookie(value: string, seconds: number): string {
   return `${cookieName}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Strict`;
 }
-async function session(request: Request, env: FeedbackEnv, db: D1Database): Promise<string> {
+async function session(request: Request, env: FeedbackEnv, db: Database): Promise<string> {
   const token = request.headers.get("Cookie")?.split(";").map(part => part.trim()).find(part => part.startsWith(cookieName + "="))?.slice(cookieName.length + 1);
   const parts = token?.split(".");
   if (!parts || parts.length !== 3 || !env.ADMIN_SESSION_SECRET) throw new HttpError(401, "Sign in required");
@@ -156,7 +157,7 @@ async function session(request: Request, env: FeedbackEnv, db: D1Database): Prom
 function sameOrigin(request: Request): void {
   if (request.headers.get("Origin") !== new URL(request.url).origin) throw new HttpError(403, "Same-origin request required");
 }
-async function list(db: D1Database, url: URL, reports: boolean) {
+async function list(db: Database, url: URL, reports: boolean) {
   const filters: string[] = [];
   const values: (string | number)[] = [];
   const add = (clause: string, ...items: (string | number)[]) => { filters.push(clause); values.push(...items); };
@@ -186,7 +187,7 @@ async function list(db: D1Database, url: URL, reports: boolean) {
   const last = items.at(-1);
   return { items, nextCursor: rows.results.length > 50 && last ? `${last.created_at}|${last.id}` : null };
 }
-async function reportDetail(db: D1Database, id: string) {
+async function reportDetail(db: Database, id: string) {
   const row = await db.prepare("SELECT * FROM lyric_reports WHERE id=?").bind(id).first<{ id: string; created_at: string; status: string; request_id: string | null; data: string; diagnostics: string | null }>();
   if (!row) throw new HttpError(404, "Report not found");
   const snapshots = await db.prepare("SELECT original,displayed FROM report_snapshots WHERE report_id=?").bind(id).first<{ original: string; displayed: string }>();

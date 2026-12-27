@@ -2,16 +2,16 @@
 
 Beautiful Lyrics Reborn is a community-maintained revival of the original
 Beautiful Lyrics Spicetify extension. It keeps the fullscreen/card/page lyric
-experience alive and adds a new Cloudflare Worker lyrics service for Spicy Lyrics,
+experience alive and adds a standalone lyrics service for Spicy Lyrics,
 Spotify, QQ Music, KuGou, NetEase, Apple Music via Paxsenix, lrc.red, Better Lyrics,
 Unison, and LRCLIB fallbacks.
 
 This repository contains both pieces:
 
 - `Extension/`: the Spicetify extension.
-- `Server/`: the Cloudflare Worker lyrics API used by the extension.
+- `Server/`: the Node.js lyrics API, available as a [Docker image](https://hub.docker.com/r/yeahnangua/beautiful-lyrics-reborn-server).
 
-The public Worker used by this build is:
+This build uses the public API at
 
 ```text
 https://lyrics.txw.qzz.io
@@ -43,10 +43,10 @@ line lyrics. Saved static results are used only after both phases miss or time o
 
 Only the Apple Music path on Lyrically/Paxsenix is enabled. The extension resolves
 the Apple Music track ID through iTunes on the user's device and sends `apple_id`
-and `apple_title` to the Worker. With a valid ID, the Worker requests
+and `apple_title` to the server. With a valid ID, the server requests
 `https://lyrics.paxsenix.org/apple-music/lyrics?id=...&v=2` in the syllable phase
 and retains any line lyrics for fallback. Without an ID, this source is skipped;
-the Worker does not search iTunes. Paxsenix Deezer, YouTube, Genius, Spotify,
+the server does not search iTunes. Paxsenix Deezer, YouTube, Genius, Spotify,
 KuGou, and NetEase paths remain disabled. The direct KuGou and
 NetEase providers match the title, artist, and duration before retrieving KRC, YRC,
 or LRC. QQ Music uses the same matching checks for its QRC and LRC requests.
@@ -56,10 +56,10 @@ Upstream availability and rate limits can
 vary by server IP; no user credentials are bundled with these providers.
 
 Spicy Lyrics is keyed by Spotify track ID and needs a secret API key. When the
-`SPICY_LYRICS_KEY` Worker secret is unset, the provider is skipped entirely. See
+`SPICY_LYRICS_KEY` environment variable is unset, the provider is skipped entirely. See
 [docs/spicylyrics.md](docs/spicylyrics.md) for setup and the binding attribution requirement.
 
-[lrc.red](https://lrc.red) supplies TTML with word, line, or unsynced lyrics. The Worker
+[lrc.red](https://lrc.red) supplies TTML with word, line, or unsynced lyrics. The server
 uses a known ISRC directly or matches search results by title, artist, and duration,
 preserving word spaces, background vocals, and singer alignment. Every result carries
 clickable lrc.red credit through the existing attribution renderer. Requests identify
@@ -96,10 +96,18 @@ printf "import { Store } from './Spices/Debug/StoreLocally.ts';\nawait Store();\
 This builds an offline Spicetify extension and enables
 `beautiful-lyrics-reborn.mjs`.
 
+## Standalone server
+
+Run `docker compose up -d --wait` from the repository root. The service listens
+on `127.0.0.1:8787` and persists its SQLite database and generated session key in
+a named volume. Check `/healthz` for readiness. See the
+[deployment and migration guide](docs/standalone-server.md) for configuration,
+HTTPS, release assets, Docker Hub publishing, and switching the public domain.
+
 ## Server Development
 
 Explicit HTTP requests made by the extension (lyrics, policy, feedback, iTunes,
-Spotify fetches, metrics, and release/fullscreen checks/downloads) and Worker upstream requests include
+Spotify fetches, metrics, and release/fullscreen checks/downloads) and server upstream requests include
 `beautiful-lyrics-reborn` in `User-Agent`. Better Lyrics and Unison keep their browser-compatible
 Firefox user agent unchanged and identify the plugin in `X-User-Agent` instead.
 Other provider-specific user agents are preserved and extended. Spotify's Chromium runtime may discard a custom
@@ -108,19 +116,16 @@ of resources loaded by the browser (such as images, fonts, and module imports) o
 Spotify's internal platform APIs.
 
 ```bash
+node Extension/Tasks/PrepareRelease.mjs
 cd Server
-npm install
+npm ci
 npm run dev
 ```
 
-The local Worker listens on `http://localhost:8787`.
-
-Lyrics access requires a Spotify-verified, short-lived session obtained
-automatically by the extension. Configure an independent `LYRICS_SESSION_SECRET`
-and keep the three lyrics rate-limit bindings enabled. The existing Spotify bearer
-alone no longer authorizes a lyrics request, including cached results. See
-[lyrics access and release checks](docs/lyrics-access.md) before publishing;
-old extensions need to reload/update when enforcement is released.
+Use Node.js 24. The local service listens on `http://localhost:8787`.
+The extension obtains a short-lived Spotify-verified session before requesting
+lyrics. The server generates a signing key on first startup unless you supply
+`LYRICS_SESSION_SECRET`. The local rate limiters are enabled automatically.
 
 Run checks:
 
@@ -130,16 +135,8 @@ npm test
 npm run typecheck
 ```
 
-Deploy to Cloudflare Workers:
-
-```bash
-cd Server
-npx wrangler login
-node Tasks/Deploy.mjs
-```
-
-The default `wrangler.toml` binds the Worker to `lyrics.txw.qzz.io`.
-Change the route before deploying if you use your own domain.
+The previous Worker adapter remains available via `npm run dev:worker`.
+Its deployment instructions are in the [publishing guide](docs/spicetify-marketplace-publishing.md).
 
 ## Attribution And License
 
@@ -148,7 +145,7 @@ surfbryce. The original upstream repository did not include a license file at
 the time this reborn work was prepared, so original upstream code remains
 attributed to its original author.
 
-yeahnangua's original Reborn work, including the Cloudflare Worker code in
+yeahnangua's original Reborn work, including the server code in
 `Server/`, is available under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
 See [NOTICE.md](NOTICE.md) for the scope of this grant and the terms for
 upstream code and other contributors' work, including the AGPL-licensed
@@ -176,10 +173,9 @@ creates a SHA-256-named payload, `latest.json`, and the loader. The manifest ent
 path stays unchanged so Marketplace continues to recognize existing installs.
 
 The loader checks `https://lyrics.txw.qzz.io/Release/latest.json` at startup
-without caching and checks for updates every five minutes. That copy is served by
-Cloudflare static assets without invoking the Worker; `/extension/latest.json`
-remains as the Worker-served fallback for older loaders. It downloads each
-payload concurrently from the Worker and `https://lyrics.20050129.xyz/Release/`,
+without caching and checks for updates every five minutes. The image serves
+this file and keeps `/extension/latest.json` available to older loaders. It downloads each
+payload concurrently from the server and `https://lyrics.20050129.xyz/Release/`,
 uses the first complete download that passes the full SHA-256 check, and cancels
 the other request. If both routes fail, it tries jsDelivr, then the last successfully
 loaded release and the loader's embedded release. It prompts for a Spotify reload
@@ -193,6 +189,6 @@ subsequent API requests, fullscreen assets and update checks. Loading the
 verified runtime from cache restores that selection. If both downloads fail,
 jsDelivr can supply the runtime and API requests default to the primary domain.
 
-Publishing also requires deploying the Worker and its release assets together.
+Each Docker image includes the server and its verified release assets.
 See [the publishing guide](docs/spicetify-marketplace-publishing.md) for CI secrets,
 first-time migration, verification, and rollback.

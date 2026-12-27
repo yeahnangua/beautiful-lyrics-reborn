@@ -1,0 +1,19 @@
+services:
+  lyrics:
+    image: yeahnangua/beautiful-lyrics-reborn-server:latest
+    restart: unless-stopped
+    stop_grace_period: 35s
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - lyrics-data:/data
+    environment:
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
+      TRUST_PROXY: ${TRUST_PROXY:-0}
+      LYRICS_CACHE_MB: ${LYRICS_CACHE_MB:-128}
+      LYRICS_SESSION_SECRET:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_SESSION_SECRET: ${ADMIN_SESSION_SECRET:-}
+      SPICY_LYRICS_KEY: ${SPICY_LYRICS_KEY:-}
+volumes:
+  lyrics-data:

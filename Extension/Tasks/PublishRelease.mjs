@@ -33,37 +33,44 @@ for (const item of files) {
 await mkdir(state, { recursive: true });
 await writeFile(join(state, 'next.json'), JSON.stringify(descriptor, null, 2) + '\n');
 const nextLoader = await readFile(join(directory, 'beautiful-lyrics-reborn.mjs'));
-const live = await fetchReleaseFile(new URL('latest.json', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
-if (!live.ok) throw Error(`Cannot read current publication (${live.status})`);
-const previous = await live.json();
-if (!/^[a-f0-9]{64}$/.test(previous.sha256)) throw Error('Invalid previous publication');
-for (const item of [previous, previous.fullscreen, ...Object.values(previous.fullscreen?.assets ?? {})].filter(Boolean)) {
-  if (!isReleaseFile(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
-  const local = join(directory,item.file);
-  if (!existsSync(local)) {
-    const response = await fetchReleaseFile(new URL(item.file, releaseBase));
-    if(!response.ok)throw Error('Cannot preserve previous asset');
-    const bytes=Buffer.from(await response.arrayBuffer());
-    if(digest(bytes)!==item.sha256)throw Error('Previous asset checksum mismatch');
-    await writeFile(local,bytes);
+// The Docker image contains the verified release. Only legacy manual deployments
+// need to stage and promote assets on the Worker.
+const docker = process.argv.includes('--docker');
+async function stageWorker() {
+  const live = await fetchReleaseFile(new URL('latest.json', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
+  if (!live.ok) throw Error(`Cannot read current publication (${live.status})`);
+  const previous = await live.json();
+  if (!/^[a-f0-9]{64}$/.test(previous.sha256)) throw Error('Invalid previous publication');
+  for (const item of [previous, previous.fullscreen, ...Object.values(previous.fullscreen?.assets ?? {})].filter(Boolean)) {
+    if (!isReleaseFile(item.file) || !/^[a-f0-9]{64}$/.test(item.sha256)) throw Error('Invalid previous asset');
+    const local = join(directory,item.file);
+    if (!existsSync(local)) {
+      const response = await fetchReleaseFile(new URL(item.file, releaseBase));
+      if(!response.ok)throw Error('Cannot preserve previous asset');
+      const bytes=Buffer.from(await response.arrayBuffer());
+      if(digest(bytes)!==item.sha256)throw Error('Previous asset checksum mismatch');
+      await writeFile(local,bytes);
+    }
   }
-}
-await writeFile(join(state, 'previous.json'), JSON.stringify(previous, null, 2) + '\n');
+  await writeFile(join(state, 'previous.json'), JSON.stringify(previous, null, 2) + '\n');
 
-// New server/assets first, but keep the user-visible pointer at the known-good build.
-const loaderResponse = await fetchReleaseFile(new URL('beautiful-lyrics-reborn.mjs', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
-if (!loaderResponse.ok) throw Error('Cannot preserve live stable loader');
-const previousLoader = Buffer.from(await loaderResponse.arrayBuffer());
-if (!previousLoader.toString('utf8').includes(`await startReleaseLoader(${JSON.stringify(previous)});`)) throw Error('Live loader and pointer disagree; retry after publication finishes');
-await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);
-await writeFile(join(directory, 'latest.json'), JSON.stringify(previous, null, 2) + '\n');
-try {
-  command(process.execPath, ['Server/Tasks/Deploy.mjs']);
-  command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', verificationOrigin, '--assets-only', '--expected', join(state, 'next.json')]);
-} finally {
-  await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),nextLoader);
-  await writeFile(join(directory, 'latest.json'), JSON.stringify(descriptor, null, 2) + '\n');
+  // New server/assets first, but keep the user-visible pointer at the known-good build.
+  const loaderResponse = await fetchReleaseFile(new URL('beautiful-lyrics-reborn.mjs', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
+  if (!loaderResponse.ok) throw Error('Cannot preserve live stable loader');
+  const previousLoader = Buffer.from(await loaderResponse.arrayBuffer());
+  if (!previousLoader.toString('utf8').includes(`await startReleaseLoader(${JSON.stringify(previous)});`)) throw Error('Live loader and pointer disagree; retry after publication finishes');
+  await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);
+  await writeFile(join(directory, 'latest.json'), JSON.stringify(previous, null, 2) + '\n');
+  try {
+    command(process.execPath, ['Server/Tasks/Deploy.mjs']);
+    command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', verificationOrigin, '--assets-only', '--expected', join(state, 'next.json')]);
+  } finally {
+    await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),nextLoader);
+    await writeFile(join(directory, 'latest.json'), JSON.stringify(descriptor, null, 2) + '\n');
+  }
+  return { previous, previousLoader };
 }
+const rollback = docker ? undefined : await stageWorker();
 
 const worktree = join(state, 'releases');
 if (!existsSync(join(worktree, '.git'))) {
@@ -96,17 +103,20 @@ const commitRelease = message => {
 };
 commitRelease(`build: stage immutable assets ${descriptor.sha256.slice(0,16)}`);
 command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs','--assets-only','--cdn-only','--expected',join(state,'next.json')]);
-// Atomically switch the assets and pointer together in one Worker deployment.
-try {
- command(process.execPath, ['Server/Tasks/Deploy.mjs', '--skip-migrations']);
- // GitHub runners can receive 403 on the public domains. Use the same CI origin as staging.
- command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', verificationOrigin]);
-} catch (error) {
- await writeFile(join(directory,'latest.json'),JSON.stringify(previous,null,2)+'\n');
- await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);
- try { command(process.execPath,['Server/Tasks/Deploy.mjs','--skip-migrations']); }
- finally { await writeFile(join(directory,'latest.json'),JSON.stringify(descriptor,null,2)+'\n');await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),nextLoader); }
- throw error;
+if (rollback) {
+  const { previous, previousLoader } = rollback;
+  // Atomically switch the assets and pointer together in one Worker deployment.
+  try {
+   command(process.execPath, ['Server/Tasks/Deploy.mjs', '--skip-migrations']);
+   // GitHub runners can receive 403 on the public domains. Use the same CI origin as staging.
+   command(process.execPath, ['Extension/Tasks/VerifyPublishedRelease.mjs', verificationOrigin]);
+  } catch (error) {
+   await writeFile(join(directory,'latest.json'),JSON.stringify(previous,null,2)+'\n');
+   await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),previousLoader);
+   try { command(process.execPath,['Server/Tasks/Deploy.mjs','--skip-migrations']); }
+   finally { await writeFile(join(directory,'latest.json'),JSON.stringify(descriptor,null,2)+'\n');await writeFile(join(directory,'beautiful-lyrics-reborn.mjs'),nextLoader); }
+   throw error;
+  }
 }
 await cp(join(directory,'latest.json'),join(target,'latest.json'));
 await writeFile(join(target,'beautiful-lyrics-reborn.mjs'),nextLoader);

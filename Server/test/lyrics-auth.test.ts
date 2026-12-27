@@ -8,15 +8,19 @@ const sessionRequest = (token = "spotify-private", method = "POST") => new Reque
   method, headers: { Authorization: `Bearer ${token}`, "CF-Connecting-IP": "203.0.113.10", ...spotifyClientHeaders }
 }) as Request<unknown, IncomingRequestCfProperties>;
 const lyricsRequest = (headers: HeadersInit) => new Request("https://lyrics.test/lyrics/track?track_name=Song&artist_name=Artist", { headers }) as Request<unknown, IncomingRequestCfProperties>;
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("Spotify-verified lyrics sessions", () => {
   it("issues a ten-minute session only after Spotify returns lyrics, without credentials or probe lyrics in telemetry", async () => {
     const fixture = await lyricsAuthFixture();
     const writeDataPoint = vi.fn();
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(spotifyProbeBody));
+    vi.stubGlobal("fetch", fetcher);
     const now = Date.now();
-    const auth = createLyricsAuth(fetcher, () => now);
+    const auth = createLyricsAuth(undefined, () => now);
     const response = await auth.session(sessionRequest(), { ...fixture.env, METRICS: { writeDataPoint } as unknown as AnalyticsEngineDataset });
     expect(response.status).toBe(200);
     const session = await response.json() as LyricsSession;

@@ -12,23 +12,19 @@ contain a root `manifest.json`. Keep its `main` value stable:
 Marketplace includes `manifest.main` in the installed extension identity. Do not
 change this path for each release. The file is now a small loader, not the payload.
 
-## Docker publication
+## Independent releases
 
-The release workflow builds a Linux amd64 image with the Node.js server and the
-extension assets. Pull requests build and test the image. Pushes to `main` that
-match the workflow paths and manual runs on `main` also publish it. Set the
-`DOCKERHUB_TOKEN` Actions secret to a Docker Hub access token with read and write
-access to `yeahnangua/beautiful-lyrics-reborn-server`. The login defaults to the
-repository owner. Set `DOCKERHUB_USERNAME` to override it.
+**Build and Publish Extension** runs for extension and shared code. It restores
+retained assets with `PrepareRelease.mjs`, builds and verifies the bundles, then
+runs `PublishRelease.mjs --cdn-only` on `main`. This publishes immutable files to
+`releases`, verifies jsDelivr and updates the release pointer and Marketplace loader.
+Compose's `release-sync` service checks the branch every five minutes. It switches
+the mounted directory after verifying the complete snapshot.
 
-`PrepareRelease.mjs` restores immutable files from the `releases` branch before
-the build. CI starts the image, checks the server and asset hashes, then pushes
-the image tagged with the full source commit SHA. `PublishRelease.mjs --docker`
-publishes immutable files to `releases`, verifies jsDelivr, updates the release
-pointer and stable Marketplace loader. CI then pushes the same image as `latest`.
-If the token is missing, the workflow warns and saves the tested image as a
-one-day artifact for manual upload. Configure the secret and rerun on `main` to
-publish. See the [standalone server guide](standalone-server.md) for deployment.
+**Build and Publish Server Image** tests and publishes the Linux amd64 server
+independently. Changes to shared code trigger both workflows. Each workflow
+also supports manual runs on `main`. See the [standalone server guide](standalone-server.md)
+for Docker Hub credentials and deployment.
 
 New payloads use `/Release/` static routes and `@releases` for jsDelivr. Both the
 main loader and fullscreen loader verify Cache Storage bytes before reuse, retain

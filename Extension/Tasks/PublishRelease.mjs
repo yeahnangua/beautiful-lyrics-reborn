@@ -33,9 +33,8 @@ for (const item of files) {
 await mkdir(state, { recursive: true });
 await writeFile(join(state, 'next.json'), JSON.stringify(descriptor, null, 2) + '\n');
 const nextLoader = await readFile(join(directory, 'beautiful-lyrics-reborn.mjs'));
-// The Docker image contains the verified release. Only legacy manual deployments
-// need to stage and promote assets on the Worker.
-const docker = process.argv.includes('--docker');
+// Keep --docker as an alias for callers using the previous publication command.
+const cdnOnly = process.argv.includes('--cdn-only') || process.argv.includes('--docker');
 async function stageWorker() {
   const live = await fetchReleaseFile(new URL('latest.json', releaseBase), { cache: 'no-store', timeoutMs: 20_000 });
   if (!live.ok) throw Error(`Cannot read current publication (${live.status})`);
@@ -70,7 +69,7 @@ async function stageWorker() {
   }
   return { previous, previousLoader };
 }
-const rollback = docker ? undefined : await stageWorker();
+const rollback = cdnOnly ? undefined : await stageWorker();
 
 const worktree = join(state, 'releases');
 if (!existsSync(join(worktree, '.git'))) {
@@ -122,7 +121,7 @@ await cp(join(directory,'latest.json'),join(target,'latest.json'));
 await writeFile(join(target,'beautiful-lyrics-reborn.mjs'),nextLoader);
 commitRelease(`build: publish ${descriptor.version}`);
 const verify = ['Extension/Tasks/VerifyPublishedRelease.mjs', '--cdn-only'];
-if (docker) {
+if (cdnOnly) {
   // The branch URL can stay cached for hours. Verify the exact commit we pushed
   // and refresh the mutable pointer used by installed loaders.
   verify.push('--cdn-commit', gitText(['rev-parse', 'HEAD'], worktree));

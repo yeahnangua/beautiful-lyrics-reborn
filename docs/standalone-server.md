@@ -12,12 +12,12 @@ docker compose up -d --wait
 curl -fsS http://127.0.0.1:8787/healthz
 ```
 
-也可以只用 Docker，固定一个已验证的版本。
+Compose 运行歌词服务和独立的 `release-sync` 同步进程。只提供 API 时可以单独启动服务端镜像。
 
 ```sh
 docker run -d --name lyrics --restart unless-stopped --stop-timeout 35 \
   -p 127.0.0.1:8787:8787 -v lyrics-data:/data \
-  yeahnangua/beautiful-lyrics-reborn-server:5.4.0-node.2
+  yeahnangua/beautiful-lyrics-reborn-server:latest
 ```
 
 两种方式任选其一。Compose 自动给卷名添加项目名前缀。升级时沿用原来的卷。容器以 UID 1000 运行，使用宿主机目录时要保证该用户能读写。不要把数据目录放到 Web 根目录。
@@ -35,7 +35,7 @@ Compose 从仓库根目录的 `.env` 读取配置。首次启动可留空，管�
 | `SPICY_LYRICS_KEY` | 可选。未配置时跳过这个源。 |
 | `LYRICS_CACHE_MB` | 默认 128 MiB，填非负整数，0 关闭歌词缓存。限制的是缓存条目估算大小，进程总内存还包括运行时、在途请求等。 |
 | `HOST`、`PORT` | 进程默认监听 `0.0.0.0:8787`。Compose 默认只在宿主机回环地址发布端口。 |
-| `DATA_DIR`、`RELEASE_DIR` | 容器数据目录默认为 `/data`，发布文件在 `/app/Extension/Builds/Release`。本地 npm 启动时相对 Server 目录为 `data` 和 `../Extension/Builds/Release`。 |
+| `DATA_DIR`、`RELEASE_DIR` | 容器数据目录默认为 `/data`，Compose 把发布目录设为 `/releases/current`。本地 npm 启动时相对 Server 目录为 `data` 和 `../Extension/Builds/Release`。 |
 
 ## 生产切换
 
@@ -62,19 +62,29 @@ location / {
 - 反馈、后台会话、来源规则和统计保存在 SQLite。启动时和每 24 小时运行清理。统计按 UTC 自然日聚合，保留 90 天，每 5 秒以及正常关闭时写入。异常退出可能丢失最近几秒的统计。仪表盘缓存 10 分钟，P50/P95 由保留两位有效数字的毫秒直方图估算。
 - 这是单实例部署。多副本需要另行共享数据、缓存和限流状态。请监控磁盘空间、内存、上游 429/超时和授权成功率，按实际流量评估容量。
 
-## 源码构建和持续发布
+## 插件资源更新
 
-在仓库根目录执行。主分支仅保存加载器和更新指针，当前完整资源由 `releases` 分支提供。
+Compose 用独立的 `lyrics-releases` 卷保存插件发布文件。同步容器启动时立即检查 GitHub 的 `releases` 分支，随后每 5 分钟检查一次。它用 Git 浅拉取发布快照，校验加载器、清单和资源的 SHA-256，再原子切换 `current` 链接。同步失败时沿用上一版，首次同步完成前 API 可以独立使用。查看同步记录可执行 `docker compose logs release-sync`。
+
+从旧的 Compose 部署升级时，先更新仓库中的 Compose 文件和 `Extension/Tasks` 脚本，沿用原来的项目名和数据卷，执行以下命令。先完成首次同步，再给歌词服务挂载只读资源卷。
 
 ```sh
-node Extension/Tasks/PrepareRelease.mjs
-docker build -t lyrics-server:local .
+docker compose up -d --wait release-sync
+docker compose pull lyrics
+docker compose up -d --wait lyrics
+curl -fsS http://127.0.0.1:8787/Release/latest.json
 ```
 
-镜像构建会核实当前所有资源的完整 SHA-256。独立运行时不再需要 Git。使用 Node 24 本地开发可在准备资源后执行 `cd Server && npm ci && npm run dev`。在空白的本地测试实例上可从根目录运行 `node Server/Tasks/SmokeServer.mjs`，该检查会提交一条测试统计。
+使用单独的 `docker run` 部署且需要托管插件时，可在有 Git、Bash、GNU coreutils、flock 和 Node.js 24 的 Linux 主机上定时执行 `bash Extension/Tasks/SyncRelease.sh /srv/lyrics-releases`。首次同步后给服务容器添加 `-v /srv/lyrics-releases:/releases:ro -e RELEASE_DIR=/releases/current`。挂载父目录才能看到链接切换。自定义发布仓库可为同步脚本指定 `RELEASE_REPOSITORY`。
 
-GitHub Actions 在拉取请求上构建并测试 Linux amd64 镜像。推送相关代码至 `main` 或在 `main` 手动运行 **Build Extension and Publish Docker Image** 时，工作流执行相同的检查并发布到 `yeahnangua/beautiful-lyrics-reborn-server`。
+## 源码构建和持续发布
 
-1. 在 [Docker Hub](https://app.docker.com/settings/personal-access-tokens) 创建有读写权限的访问令牌。在仓库的 [Actions secrets](https://github.com/yeahnangua/beautiful-lyrics-reborn/settings/secrets/actions) 中将它保存为 `DOCKERHUB_TOKEN`。用户名默认为仓库所有者，使用其他有推送权限的账号时设置 `DOCKERHUB_USERNAME`。
-2. 工作流验证容器健康、鉴权、统计和扩展文件哈希后，先推送完整提交 SHA 标签，再更新 `releases` 分支、校验 jsDelivr 和更新 Marketplace 加载器，最后推送 `latest`。令牌缺失时，工作流会显示警告并将已验证的镜像保存为一天有效的构建产物。补齐令牌后可在 `main` 重新运行工作流。
-3. 在服务器上拉取并重建容器才会切换线上版本。升级时复用原数据卷和运行时配置。管理密码和歌词源密钥由服务器在运行时提供。
+在仓库根目录执行 `docker build -t lyrics-server:local .` 即可构建服务端。使用 Node 24 本地开发时，在 `Server/` 下执行 `npm ci` 和 `npm run dev`。需要本地插件资源时，从仓库根目录运行 `node Extension/Tasks/PrepareRelease.mjs`。
+
+在空白的测试实例上执行 `node Server/Tasks/SmokeServer.mjs` 验证 API。追加服务地址和清单路径可同时校验两条下载路由与资源哈希，例如 `node Server/Tasks/SmokeServer.mjs http://127.0.0.1:8787 /srv/lyrics-releases/current/latest.json`。该检查会提交一条测试统计。
+
+- **Build and Publish Extension** 在插件代码变更时构建和测试插件，在 `main` 发布到 `releases` 分支，验证 jsDelivr 并更新 Marketplace 加载器。主包、全屏包和配套资源通过同步进程更新，服务容器可继续运行。
+- **Build and Publish Server Image** 在服务端和镜像相关文件变更时构建并测试 Linux amd64 镜像，在 `main` 推送完整提交 SHA 和 `latest` 标签。服务端升级需要拉取镜像并重建容器。
+- 修改 `Universal/` 共享代码会触发两条工作流。两者都支持从 `main` 手动运行。
+
+在 [Docker Hub](https://app.docker.com/settings/personal-access-tokens) 创建读写令牌，保存到 [Actions secrets](https://github.com/yeahnangua/beautiful-lyrics-reborn/settings/secrets/actions) 的 `DOCKERHUB_TOKEN`。用户名默认为仓库所有者，可设置 `DOCKERHUB_USERNAME` 覆盖。缺少令牌时，镜像工作流提供保留一天的测试镜像下载。

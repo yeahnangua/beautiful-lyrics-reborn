@@ -4,13 +4,6 @@
 !NOTICE.md
 !Server/package*.json
 !Server/src/**
-!Server/Tasks/VerifyAssets.mjs
 !Server/migrations/*.sql
 !Universal/Modules/**
-!Extension/Tasks/ReleaseFiles.mjs
-!Extension/Builds/Release/latest.json
-!Extension/Builds/Release/beautiful-lyrics-reborn*.mjs
-!Extension/Builds/Release/beautiful-lyrics-reborn-*.json
 **/.DS_Store
-!Extension/Folia/vendor/LICENSE
-!Extension/Folia/vendor/src/components/visualizer/nebbia/nebbiaRaindrop.LICENSE.txt

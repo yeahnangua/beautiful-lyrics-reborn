@@ -189,6 +189,8 @@ subsequent API requests, fullscreen assets and update checks. Loading the
 verified runtime from cache restores that selection. If both downloads fail,
 jsDelivr can supply the runtime and API requests default to the primary domain.
 
-Each Docker image includes the server and its verified release assets.
+The server image is built independently. Compose runs a separate release sync
+service that verifies the extension assets and updates a read-only mount every
+five minutes when a new release is available.
 See [the publishing guide](docs/spicetify-marketplace-publishing.md) for CI secrets,
 first-time migration, verification, and rollback.

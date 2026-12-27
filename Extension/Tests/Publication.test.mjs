@@ -8,7 +8,7 @@ import { fetchReleaseFile, isReleaseFile } from '../Tasks/ReleaseFiles.mjs';
 const source=(await readFile(new URL('../Tasks/PublishRelease.mjs',import.meta.url),'utf8')).replace(/^import .*;\r?\n/gm,'');
 const AsyncFunction=Object.getPrototypeOf(async function(){}).constructor;
 const digest=bytes=>createHash('sha256').update(bytes).digest('hex');
-async function publication(fail, docker = false){
+async function publication(fail, cdnOnly = false){
  const root=path.resolve('publication-fixture'),directory=path.join(root,'Extension/Builds/Release'),files=new Map(),events=[],requests=[];
  const build=code=>{const sha256=digest(code);return {schema:1,version:'5.4.0',file:`beautiful-lyrics-reborn.${sha256.slice(0,16)}.mjs`,sha256}};
  const previous=build('old'),next=build('new');
@@ -37,7 +37,7 @@ async function publication(fail, docker = false){
   return new Response(null, { status: 404 });
  };
  let error;
- try{await execute({execPath: process.execPath, env: {}, argv: docker ? ["--docker"] : []},async file=>files.get(String(file)),async(file,bytes)=>files.set(String(file),Buffer.from(bytes)),async()=>{},async(from,to)=>files.set(to,files.get(from)),async dir=>[...files.keys()].filter(file=>path.dirname(file)===dir).map(file=>path.basename(file)),async file=>files.delete(file),file=>files.has(file),spawnSync,path.resolve,path.join,()=>root,createHash,fetchRelease,isReleaseFile);}catch(caught){error=caught;}
+ try{await execute({execPath: process.execPath, env: {}, argv: cdnOnly ? ["--cdn-only"] : []},async file=>files.get(String(file)),async(file,bytes)=>files.set(String(file),Buffer.from(bytes)),async()=>{},async(from,to)=>files.set(to,files.get(from)),async dir=>[...files.keys()].filter(file=>path.dirname(file)===dir).map(file=>path.basename(file)),async file=>files.delete(file),file=>files.has(file),spawnSync,path.resolve,path.join,()=>root,createHash,fetchRelease,isReleaseFile);}catch(caught){error=caught;}
  return {events,error,previous,next,deployments,requests};
 }
 test('release downloads send the configured User-Agent verbatim', async t => {
@@ -50,15 +50,17 @@ test('release downloads send the configured User-Agent verbatim', async t => {
  assert.equal(options.cache, 'no-store');
 });
 
-test('CI smoke-tests the image and publishes the extension in Docker mode before promoting latest', async () => {
- const workflow = await readFile(new URL('../../.github/workflows/build-extension-release.yml', import.meta.url), 'utf8');
- assert.doesNotMatch(workflow, /LYRICS_BACKEND|CLOUDFLARE_|wrangler deploy|Tasks\/Deploy\.mjs/);
- const smoke = workflow.indexOf('node Server/Tasks/SmokeServer.mjs');
- const push = workflow.indexOf('docker push "$IMAGE:$GITHUB_SHA"');
- const publish = workflow.indexOf('node Extension/Tasks/PublishRelease.mjs --docker');
- const latest = workflow.indexOf('docker push "$IMAGE:latest"');
- assert.ok(smoke >= 0 && smoke < push && push < publish && publish < latest);
- assert.doesNotMatch(workflow, /\bnode\s+\S*VerifyPublishedRelease\.mjs\b/);
+test('extension and server publish independently', async () => {
+ const workflows = new URL('../../.github/workflows/', import.meta.url);
+ const extension = await readFile(new URL('build-extension-release.yml', workflows), 'utf8');
+ const server = await readFile(new URL('publish-server.yml', workflows), 'utf8');
+ assert.doesNotMatch(extension, /docker|Server\/|wrangler deploy|Tasks\/Deploy\.mjs/i);
+ assert.match(extension, /PublishRelease\.mjs --cdn-only/);
+ assert.doesNotMatch(server, /Extension\/|deno task release/);
+ const smoke = server.indexOf('node Server/Tasks/SmokeServer.mjs');
+ const push = server.indexOf('docker push "$IMAGE:$GITHUB_SHA"');
+ const latest = server.indexOf('docker push "$IMAGE:latest"');
+ assert.ok(smoke >= 0 && smoke < push && push < latest);
 });
 
 test('publication reads rollback assets and verifies the live release on workers.dev', async () => {
@@ -91,7 +93,7 @@ test('failed promotion verification deploys the previous pointer again',async()=
  assert.ok(!result.events.some(event=>event.command==='push origin HEAD:main'));
 });
 
-test('Docker publication updates the CDN and stable loader without a Worker', async () => {
+test('CDN publication updates the CDN and stable loader without a Worker', async () => {
   const result = await publication(undefined, true);
   assert.equal(result.error, undefined);
   assert.deepEqual(result.requests, ['https://purge.jsdelivr.net/gh/yeahnangua/beautiful-lyrics-reborn@releases/Extension/Builds/Release/latest.json']);

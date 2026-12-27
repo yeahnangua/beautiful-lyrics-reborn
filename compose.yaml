@@ -1,4 +1,24 @@
 services:
+  release-sync:
+    image: node:24-bookworm
+    restart: unless-stopped
+    init: true
+    volumes:
+      - ./Extension/Tasks:/tasks:ro
+      - lyrics-releases:/releases
+    command:
+      - bash
+      - -c
+      - |
+        while true; do
+          bash /tasks/SyncRelease.sh /releases || echo 'Release sync failed, retrying in five minutes' >&2
+          sleep 300
+        done
+    healthcheck:
+      test: ["CMD", "test", "-s", "/releases/current/latest.json"]
+      interval: 30s
+      start_period: 3m
+      start_interval: 2s
   lyrics:
     image: yeahnangua/beautiful-lyrics-reborn-server:latest
     restart: unless-stopped
@@ -7,7 +27,9 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - lyrics-data:/data
+      - lyrics-releases:/releases:ro
     environment:
+      RELEASE_DIR: /releases/current
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-}
       TRUST_PROXY: ${TRUST_PROXY:-0}
       LYRICS_CACHE_MB: ${LYRICS_CACHE_MB:-128}
@@ -17,3 +39,4 @@ services:
       SPICY_LYRICS_KEY: ${SPICY_LYRICS_KEY:-}
 volumes:
   lyrics-data:
+  lyrics-releases:

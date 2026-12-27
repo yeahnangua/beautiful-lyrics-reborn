@@ -5,7 +5,6 @@ import { readFileSync } from "node:fs";
 
 const base = process.argv[2] || "http://127.0.0.1:8787";
 const request = (path, options) => fetch(new URL(path, base), { signal: AbortSignal.timeout(15000), ...options });
-const manifest = JSON.parse(readFileSync(new URL("../../Extension/Builds/Release/latest.json", import.meta.url)));
 assert.deepEqual(await (await request("/healthz")).json(), { ok: true });
 assert.equal((await request("/lyrics/abc")).status, 401);
 assert.equal((await request("/auth/lyrics-session", { method: "POST" })).status, 401);
@@ -17,6 +16,12 @@ assert.equal((await request("/metrics", { method: "POST", headers: { "Content-Ty
 const stats = await (await request("/stats")).json();
 assert.equal(stats.metrics.available, true);
 assert.ok(stats.metrics.client.some(row => row.kind === "session"));
+const manifestPath = process.argv[3];
+if (!manifestPath) {
+  console.log("Server routes verified");
+  process.exit(0);
+}
+const manifest = JSON.parse(readFileSync(manifestPath));
 for (const prefix of ["/Release/", "/extension/"]) {
   const latest = await request(prefix + "latest.json");
   assert.equal(latest.headers.get("Cache-Control"), "no-store");

@@ -12,6 +12,7 @@ const EndInterludeEarlyBy = 0.25
 
 export const TransformProviderLyrics = async (providerLyrics: ProviderLyrics): Promise<TransformedLyrics> => {
 	const lyrics = structuredClone(providerLyrics) as TransformedLyrics
+	delete lyrics.ReportToken
 	const texts = lyrics.Type === "Static" ? lyrics.Lines.map(line => line.Text)
 		: lyrics.Content.flatMap(group => group.Type !== "Vocal" ? []
 			: "Text" in group ? [group.Text]

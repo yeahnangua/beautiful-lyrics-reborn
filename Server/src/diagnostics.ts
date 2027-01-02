@@ -71,7 +71,7 @@ export function logLyricsQuery(record: RequestDiagnostics, lyricsType?: Beautifu
 }
 
 export async function hashLyrics(lyrics: BeautifulLyrics): Promise<string> {
-  const { Source: _source, RequestId: _id, RetrievedAt: _time, LyricsHash: _hash, ...content } = lyrics;
+  const { Source: _source, RequestId: _id, RetrievedAt: _time, LyricsHash: _hash, ReportToken: _token, ReportFallback: _fallback, ...content } = lyrics;
   return sha256(JSON.stringify(content));
 }
 export async function sha256(value: string): Promise<string> {
@@ -104,6 +104,7 @@ export async function cleanupFeedback(db: Database | undefined, now = Date.now()
   if (!db) return;
   // Short-lived counters must not compete with the bounded historical log cleanup.
   await db.batch([
+    db.prepare("DELETE FROM auto_block_events WHERE created_at < ?").bind(new Date(now - 86400_000).toISOString()),
     db.prepare("DELETE FROM rate_limits WHERE minute < ?").bind(Math.floor(now / 60000) - 2),
     db.prepare("DELETE FROM diagnostic_daily_budget WHERE substr(day,-10) < ?")
       .bind(new Date(now - 7 * 86400_000).toISOString().slice(0, 10))

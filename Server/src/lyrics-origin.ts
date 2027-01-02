@@ -2,11 +2,13 @@ import { Abortable, CreateAbortScope } from "../../Universal/Modules/Async";
 import { cacheTtlMs, emptyLyricsTtlMs, isCacheableLyrics, lyricsCacheVersion, originBudgetMs, readOriginRequest, stripRequestFields, type OriginEnvelope } from "./cache";
 import { hashLyrics, logLyricsQuery } from "./diagnostics";
 import { recordProviderMetrics, type MetricsEnv } from "./metrics";
+import type { Database } from "./database";
+import { reviewAutomaticBlock } from "./source-blocks";
 import { isSourceBlocked } from "./source-policy";
 import type { LyricsService } from "./service";
 import type { BeautifulLyrics, RequestDiagnostics } from "./types";
 
-export type LyricsOriginEnv = MetricsEnv & { SPICY_LYRICS_KEY?: string };
+export type LyricsOriginEnv = MetricsEnv & { SPICY_LYRICS_KEY?: string; FEEDBACK_DB?: Database };
 
 export function keepAlive(ctx: Pick<ExecutionContext, "waitUntil"> | undefined, pending: Promise<unknown>): void {
   // Consumers may stop waiting, but one disconnected caller must not cancel a
@@ -38,10 +40,15 @@ export function createLyricsOrigin(service: LyricsService) {
     record.originRunId = record.id;
     const scope = CreateAbortScope(Math.max(0, Math.min(originBudgetMs, input.deadline - started)));
     let lyrics: BeautifulLyrics | undefined;
+    const reviews: Promise<void>[] = [];
     let failed = false;
     try {
       lyrics = await Abortable(scope.Signal, () => service.getLyrics(input.trackId, input.accessToken, input.metadata,
         input.clientContext, { signal: scope.Signal, deadline: scope.Deadline, diagnostics: record, sourceBlocks: input.sourceBlocks,
+          onSourceReview(block, changed) {
+            if (env.FEEDBACK_DB) reviews.push(reviewAutomaticBlock(env.FEEDBACK_DB, input.trackId, block, changed)
+              .catch(() => console.warn("Automatic source review failed")));
+          },
           ...(env.SPICY_LYRICS_KEY ? { spicyLyricsKey: env.SPICY_LYRICS_KEY } : {}) }));
       scope.Signal.throwIfAborted();
       if (lyrics) {
@@ -59,7 +66,7 @@ export function createLyricsOrigin(service: LyricsService) {
       lyrics = undefined;
     } finally {
       scope.Destroy();
-      await Promise.resolve();
+      await Promise.all(reviews);
       record.durationMs = Date.now() - started;
       logLyricsQuery(record, lyrics?.Type);
       recordProviderMetrics(env, record);

@@ -7,6 +7,9 @@ export const adminHtml = `<!doctype html>
 ${webTheme}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 var(--font)}main{max-width:1280px;margin:auto;padding:28px}h1{font-size:26px;margin:0}header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}button,input,select,textarea{font:inherit;color:inherit;background:var(--input);border:1px solid var(--line);border-radius:8px;padding:9px 12px}button{cursor:pointer}button:hover{border-color:var(--gold)}button:disabled{opacity:.5;cursor:default}button.primary{background:var(--gold);color:var(--accent-ink);font-weight:650}form{display:flex;flex-wrap:wrap;align-items:end;gap:12px}label{display:grid;gap:4px;font-size:13px;color:var(--muted)}input,select{max-width:100%;min-width:140px}textarea{width:100%;min-height:90px}#login{max-width:400px;padding:24px;border:1px solid var(--line);border-radius:var(--radius)}#login label,#login input{width:100%}.muted{color:var(--muted)}nav{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}#filters{padding:18px;background:var(--panel);border-radius:12px;margin-bottom:20px}#message{min-height:26px;color:#ffcc9a;overflow-wrap:anywhere}.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;text-align:left}th,td{border-bottom:1px solid var(--line);padding:12px;vertical-align:top}th{color:var(--muted);font-size:12px}td button{padding:4px 10px}#next{margin-top:16px}dialog{width:min(960px,calc(100% - 24px));max-height:90vh;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:16px;padding:24px}dialog::backdrop{background:#000a}dialog header{position:sticky;top:-24px;background:var(--panel);padding:12px 0;z-index:1}pre{font-family:var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);border-radius:8px;padding:16px;max-height:50vh;overflow:auto;font-size:12px}details{margin:16px 0}summary{cursor:pointer;font-weight:600}#metadata p{margin:6px 0;overflow-wrap:anywhere}#edit{border-top:1px solid var(--line);padding-top:16px}#edit label:last-of-type{flex:1;min-width:200px}[hidden]{display:none!important}@media(max-width:600px){main{padding:16px}h1{font-size:20px}#filters label{width:100%}#filters input,#filters select{width:100%}header{align-items:start}dialog{padding:16px}dialog header{top:-16px}th,td{padding:8px}}
 #blockEdit label:first-child{flex:1;min-width:260px}#blockSpotifyId{width:100%}@media(max-width:600px){#blockEdit label,#blockFilters label{width:100%;min-width:0}#blockEdit input,#blockEdit select,#blockFilters input,#blockFilters select{width:100%}}
+.report-actions{display:flex;gap:6px;flex-wrap:wrap}.report-actions button{white-space:nowrap}
+.auto-state{font-size:13px;color:var(--muted);display:block}.auto-state.active{color:var(--gold)}
+#related{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}#related:empty{display:none}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 @media(max-width:650px){
  .table-wrap{overflow:visible}.table-wrap table,.table-wrap tbody{display:block}
@@ -30,16 +33,16 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 <label data-report>处理状态<select name="status"><option value="">全部</option><option value="pending">待处理</option><option value="in_progress">处理中</option><option value="resolved">已解决</option><option value="ignored">已忽略</option></select></label>
 <label data-request hidden>请求结果<select name="outcome"><option value="">全部</option><option value="success">成功</option><option value="none">无歌词</option><option value="failed">失败</option><option value="cancelled">取消</option></select></label>
 <label>开始时间<input name="from" type="datetime-local"></label><label>结束时间<input name="to" type="datetime-local"></label><button class="primary">查询</button><button type="reset">重置</button></form>
-<div class="table-wrap"><table><thead><tr><th>时间</th><th>歌曲 / 歌手</th><th>Spotify ID</th><th>来源</th><th>类型 / 结果</th><th>状态</th><th>详情</th></tr></thead><tbody id="rows"></tbody></table></div><button id="next" hidden>下一页</button></div>
+<div class="table-wrap"><table><thead><tr><th>时间</th><th>歌曲 / 歌手</th><th>Spotify ID</th><th>来源</th><th>类型 / 结果</th><th>状态</th><th>操作</th></tr></thead><tbody id="rows"></tbody></table></div><button id="next" hidden>下一页</button></div>
 <section id="blocksWorkspace" hidden>
-<p class="muted">规则覆盖同平台的直连和代理，仅屏蔽指定歌词类型。恢复来源后，用户现有歌词缓存等待正常过期。</p>
+<p class="muted">自动屏蔽每 30 天复查歌词，缺少替代来源时保留原歌词。手动屏蔽长期有效。</p>
 <form id="blockFilters"><label>Spotify ID<input name="spotifyId" maxlength="100"></label><label>来源<select name="source" id="blockSourceFilter"></select></label><label>歌词类型<select name="lyricsType"><option value="">全部</option><option value="Syllable">逐字</option><option value="Line">逐行</option><option value="Static">纯文本</option></select></label><label>状态<select name="enabled"><option value="true">屏蔽中</option><option value="false">已恢复</option><option value="">全部</option></select></label><button class="primary">查询</button><button type="reset">重置</button><button type="button" id="newBlock">添加规则</button></form>
 <div class="table-wrap"><table><thead><tr><th>更新时间</th><th>Spotify ID</th><th>来源</th><th>歌词类型</th><th>状态</th><th>原因</th><th>操作</th></tr></thead><tbody id="blockRows"></tbody></table></div><button id="blockNext" hidden>下一页</button></section></section>
-<dialog id="detail"><header><h2 id="detailTitle">详情</h2><div><button id="export">导出 JSON</button> <button id="close">关闭</button></div></header><div id="metadata"></div>
+<dialog id="detail"><header><h2 id="detailTitle">详情</h2><div><button id="export">导出 JSON</button> <button id="close">关闭</button></div></header><div id="metadata"></div><div class="report-actions" id="undo"></div><p id="undoMessage" role="status"></p><div id="related"></div>
 <details open><summary>本次获取记录</summary><pre id="diagnostics"></pre></details><details id="originDiagnosticsSection"><summary>生成歌词时的查询记录</summary><pre id="originDiagnostics"></pre></details><details id="snapshots"><summary>原始歌词 / 显示歌词快照</summary><pre id="original"></pre><pre id="displayed"></pre></details><details id="historySection"><summary>处理历史</summary><pre id="history"></pre></details>
 <form id="edit"><label>处理状态<select id="editStatus"><option value="pending">待处理</option><option value="in_progress">处理中</option><option value="resolved">已解决</option><option value="ignored">已忽略</option></select></label><label>内部备注<textarea id="note" maxlength="2000" placeholder="记录本次处理结果"></textarea></label><button class="primary">保存</button><p id="editMessage" role="status"></p></form><p id="blockShortcut"><button id="blockFromReport">屏蔽此来源的此类歌词</button> <span id="blockScope" class="muted"></span></p></dialog>
 <dialog id="blockDetail"><header><h2>来源屏蔽规则</h2><button id="blockClose">关闭</button></header><p class="muted">仅影响下面这首歌曲、这个平台和这种歌词类型，覆盖直连与代理。用户下次加载歌曲时检查规则。</p>
-<form id="blockEdit"><label>Spotify ID<input id="blockSpotifyId" required maxlength="100" pattern="[a-zA-Z0-9]+"></label><label>来源<select id="blockProvider" required></select></label><label>歌词类型<select id="blockType"><option value="Syllable">逐字</option><option value="Line">逐行</option><option value="Static">纯文本</option></select></label><label>状态<select id="blockEnabled"><option value="true">屏蔽中</option><option value="false">恢复来源</option></select></label><label style="width:100%">原因<textarea id="blockReason" maxlength="2000" placeholder="例如：逐字时间轴不同步"></textarea></label><button class="primary" id="blockSave">保存规则</button><p id="blockEditMessage" role="status"></p></form><details><summary>操作历史</summary><pre id="blockHistory"></pre></details></dialog>
+<p id="blockKind" class="muted"></p><form id="blockEdit"><label>Spotify ID<input id="blockSpotifyId" required maxlength="100" pattern="[a-zA-Z0-9]+"></label><label>来源<select id="blockProvider" required></select></label><label>歌词类型<select id="blockType"><option value="Syllable">逐字</option><option value="Line">逐行</option><option value="Static">纯文本</option></select></label><label>状态<select id="blockEnabled"><option value="true">屏蔽中</option><option value="false">恢复来源</option></select></label><label style="width:100%">原因<textarea id="blockReason" maxlength="2000" placeholder="例如：逐字时间轴不同步"></textarea></label><button class="primary" id="blockSave">保存规则</button><p id="blockEditMessage" role="status"></p></form><details><summary>操作历史</summary><pre id="blockHistory"></pre></details></dialog>
 </main><script>
 const $=id=>document.getElementById(id);let view='reports',cursor=null,current=null,revision=0,detailRevision=0;
 const statusNames={pending:'待处理',in_progress:'处理中',resolved:'已解决',ignored:'已忽略'};
@@ -58,14 +61,82 @@ function run(operation){return Promise.resolve().then(operation).catch(error=>me
  function cell(row,value,label){const td=document.createElement('td');td.textContent=value??'';if(label)td.dataset.label=label;row.append(td);return td}
  function localTime(value){const date=new Date(value);return value&&Number.isFinite(date.getTime())?date.toLocaleString():'—'}
  function sourceName(value){if(!value?.Provider)return '未知';const transport={direct:'直连',lyrically:'代理'}[value.Transport];return transport?value.Provider+' · '+transport:value.Provider}
-async function load(append=false){if(view==='source-blocks')return loadBlocks(append);const ticket=++revision;message('正在加载…');$('next').disabled=true;const params=new URLSearchParams();for(const [key,value] of new FormData($('filters'))){if(value&&!(view==='requests'&&['category','status'].includes(key))&&!(view==='reports'&&key==='outcome'))params.set(key,['from','to'].includes(key)?new Date(value).toISOString():value)}if(append&&cursor)params.set('cursor',cursor);const data=await api(view+'?'+params);if(ticket!==revision)return;signedIn(true);if(!append)$('rows').replaceChildren();for(const item of data.items){const row=document.createElement('tr');cell(row,localTime(item.created_at),'时间');cell(row,item.song+' / '+item.artists,'歌曲 / 歌手');cell(row,item.spotify_id,'Spotify ID');cell(row,item.provider,'来源');cell(row,categoryNames[item.category]||item.outcome,'类型 / 结果');cell(row,statusNames[item.status]||'—','状态');const button=document.createElement('button');button.textContent='查看';button.onclick=()=>run(()=>openDetail(item.id));cell(row,'').append(button);$('rows').append(row)}cursor=data.nextCursor;$('next').hidden=!cursor;$('next').disabled=false;message(data.items.length?'':'没有符合条件的记录。')}
+const actions={blocked:'已自动屏蔽',already_blocked:'已自动屏蔽',revoked:'已撤销自动屏蔽',limited:'超出自动屏蔽额度',protected:'恢复保护中',recorded:'仅记录'};
+function undoButton(container,item){
+  if(!item.autoBlockId)return;
+  const button=document.createElement('button');
+  button.textContent='撤销屏蔽';
+  button.title='恢复此来源，并保护同一份歌词 30 天';
+  button.onclick=async()=>{
+    const ticket=detailRevision;
+    button.disabled=true;
+    try{
+      const updated=await api('reports/'+item.id+'/undo',{method:'POST',body:JSON.stringify({blockId:item.autoBlockId})});
+      if(view!=='reports')return;
+      if($('detail').open&&ticket===detailRevision&&current?.id===item.id)renderDetail(updated);
+      cursor=null;
+      await load();
+      message('已恢复来源，同一份歌词将受到 30 天保护。');
+    }catch(error){
+      if($('detail').open)$('undoMessage').textContent=error.message;
+      else message(error.message);
+    }finally{button.disabled=false}
+  };
+  container.append(button);
+}
+async function load(append=false){
+  if(view==='source-blocks')return loadBlocks(append);
+  const ticket=++revision;
+  message('正在加载…');$('next').disabled=true;
+  const params=new URLSearchParams();
+  for(const [key,value] of new FormData($('filters'))){
+    if(value&&!(view==='requests'&&['category','status'].includes(key))&&!(view==='reports'&&key==='outcome')){
+      params.set(key,['from','to'].includes(key)?new Date(value).toISOString():value);
+    }
+  }
+  if(append&&cursor)params.set('cursor',cursor);
+  const data=await api(view+'?'+params);
+  if(ticket!==revision)return;
+  signedIn(true);
+  if(!append)$('rows').replaceChildren();
+  for(const item of data.items){
+    const row=document.createElement('tr');
+    cell(row,localTime(item.created_at),'时间');cell(row,item.song+' / '+item.artists,'歌曲 / 歌手');
+    cell(row,item.spotify_id,'Spotify ID');cell(row,item.provider,'来源');
+    const count=item.reportCount>1?' · '+item.reportCount+' 次':'';
+    cell(row,(categoryNames[item.category]||item.outcome)+count,'类型 / 结果');
+    const status=cell(row,statusNames[item.status]||'—','状态');
+    if(actions[item.action]){
+      const state=document.createElement('span');state.className='auto-state'+(item.autoBlockId?' active':'');
+      state.textContent=actions[item.action];status.append(state);
+    }
+    const controls=document.createElement('div');controls.className='report-actions';
+    const button=document.createElement('button');button.textContent='查看';
+    button.onclick=()=>run(()=>openDetail(item.id));controls.append(button);
+    undoButton(controls,item);cell(row,'').append(controls);$('rows').append(row);
+  }
+  cursor=data.nextCursor;$('next').hidden=!cursor;$('next').disabled=false;
+  message(data.items.length?'':'没有符合条件的记录。');
+}
 function field(label,value){const p=document.createElement('p');const strong=document.createElement('strong');strong.textContent=label+'：';p.append(strong,document.createTextNode(String(value??'—')));$('metadata').append(p)}
 function renderDetail(data){
   current=data;$('detailTitle').textContent=(view==='reports'?'反馈':'请求')+' · '+data.id;$('metadata').replaceChildren();
   field('歌曲',data.track.name+' / '+data.track.artists.join(', '));field('Spotify ID',data.track.id);field('时间',localTime(data.createdAt||data.startedAt));field('来源',sourceName(data.source));
+  $('undo').replaceChildren();$('related').replaceChildren();$('undoMessage').textContent='';
   if(view==='reports'){
+    if(actions[data.action])field('处理结果',actions[data.action]);
+    if(data.expiresAt)field('下次复查',localTime(data.expiresAt));
+    if(data.protectedUntil)field('恢复保护至',localTime(data.protectedUntil));
+    undoButton($('undo'),data);
+    if(data.reportCount>1){
+      field('同类反馈',data.reportCount+' 次');
+      for(const entry of data.related||[]){
+        const link=document.createElement('button');link.textContent=localTime(entry.created_at);
+        link.onclick=()=>run(()=>openDetail(entry.id));$('related').append(link);
+      }
+    }
     field('问题类型',categoryNames[data.category]);field('邮箱',data.email||'未提供');field('说明',data.description||'未提供');field('播放位置 / 偏移量',data.playbackPosition+'s / '+data.lyricsOffset+'s');field('扩展版本',data.extensionVersion+(data.extensionBuild?' · '+data.extensionBuild:''));field('客户端缓存',data.fromCache?'是':'否');field('歌词指纹',data.lyricsHash||'未知');field('请求 ID',data.requestId||'未提供');
-    field('日志状态',data.diagnosticsAvailable?'有历史诊断副本':data.requestId?'可用请求 ID 在 Workers Logs 查找近期日志':'无关联请求日志');
+    field('日志状态',data.diagnosticsAvailable?'有历史诊断副本':data.requestId?'可用请求 ID 查找近期服务日志':'无关联请求日志');
     $('editStatus').value=data.status;$('original').textContent=JSON.stringify(data.original,null,2);$('displayed').textContent=JSON.stringify(data.displayed,null,2);$('history').textContent=JSON.stringify(data.history,null,2);
     const known=providers.includes(data.source?.Provider)&&Object.hasOwn(typeNames,data.original?.Type);
     $('blockFromReport').disabled=!known;$('blockScope').textContent=known?data.track.id+' / '+data.source.Provider+' / '+typeNames[data.original.Type]:'来源未知，无法快捷屏蔽';
@@ -92,12 +163,13 @@ async function loadBlocks(append=false){
   const data=await api('source-blocks?'+params);if(ticket!==revision)return;signedIn(true);
   if(!append)$('blockRows').replaceChildren();
   for(const item of data.items){
-    const row=document.createElement('tr');cell(row,localTime(item.updatedAt),'更新时间');cell(row,item.spotifyId,'Spotify ID');cell(row,item.provider,'来源');cell(row,typeNames[item.lyricsType],'歌词类型');cell(row,item.enabled?'屏蔽中':'已恢复','状态');cell(row,item.reason,'原因');
+    const row=document.createElement('tr');cell(row,localTime(item.updatedAt),'更新时间');cell(row,item.spotifyId,'Spotify ID');cell(row,item.provider,'来源');cell(row,typeNames[item.lyricsType],'歌词类型');cell(row,item.enabled?(item.kind==='auto'?'自动屏蔽':'手动屏蔽'):'已恢复','状态');cell(row,item.reason,'原因');
     const button=document.createElement('button');button.textContent='查看 / 修改';button.onclick=()=>run(()=>openBlock(item.id));cell(row,'').append(button);$('blockRows').append(row);
   }
   blockCursor=data.nextCursor;$('blockNext').hidden=!blockCursor;$('blockNext').disabled=false;message(data.items.length?'':'没有符合条件的规则。');
 }
 function fillBlock(data={},locked=false,reportId){
+  $('blockKind').textContent=data.kind==='auto'?'自动规则。保存为手动规则后由管理员控制恢复时间。':'手动规则由管理员控制恢复时间。';
   blockCurrent={...data,linkedReportId:reportId};$('blockSpotifyId').value=data.spotifyId||'';$('blockSpotifyId').readOnly=locked;
   $('blockProvider').value=data.provider||'qqmusic';$('blockType').value=data.lyricsType||'Syllable';$('blockProvider').disabled=$('blockType').disabled=locked;
   $('blockEnabled').value=data.enabled===false?'false':'true';$('blockReason').value=data.reason||'';$('blockHistory').textContent=JSON.stringify(data.history||[],null,2);$('blockEditMessage').textContent='';

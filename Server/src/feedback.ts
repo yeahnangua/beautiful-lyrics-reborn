@@ -1,13 +1,15 @@
 import type { Database } from "./database";
+import { automaticFeedback, reportOutcome, reportSummary } from "./automatic-feedback";
 import { adminHtml } from "./admin";
 import { hydrateOriginDiagnostics, loadDiagnostics, sha256 } from "./diagnostics";
 import { sourceProviders } from "./source-policy";
 import type { BeautifulLyrics, LyricsSource, TrackMetadata } from "./types";
-import { listSourceBlocks, putSourceBlock, sourceBlockDetail, SourceBlockError } from "./source-blocks";
+import { listSourceBlocks, putSourceBlock, sourceBlockDetail, SourceBlockError, undoAutomaticBlock } from "./source-blocks";
 import { clientNetwork } from "./request-boundaries";
 
 export type FeedbackEnv = {
   FEEDBACK_DB?: Database;
+  LYRICS_SESSION_SECRET?: string;
   ADMIN_PASSWORD?: string;
   ADMIN_SESSION_SECRET?: string;
   REPORT_INGRESS_LIMITER?: RateLimit;
@@ -174,27 +176,40 @@ async function list(db: Database, url: URL, reports: boolean) {
       add(`created_at${operator}?`, new Date(value).toISOString());
     }
   }
+  // Collapse equivalent verified reports in the inbox. Searching by request,
+  // status, text or dates keeps each matching submission independently visible.
+  if (reports && !["q", "requestId", "status", "from", "to"].some(key => url.searchParams.get(key))) {
+    add(`(r.group_key IS NULL OR NOT EXISTS(SELECT 1 FROM lyric_reports newer WHERE newer.group_key=r.group_key
+      AND (newer.created_at,newer.id) > (r.created_at,r.id)))`);
+  }
   const cursor = url.searchParams.get("cursor");
   if (cursor) {
     const [date, id, ...extra] = cursor.split("|");
     if (!date || !id || extra.length || !Number.isFinite(Date.parse(date)) || !uuid.test(id)) throw new HttpError(400, "Invalid cursor");
     add("(created_at < ? OR (created_at = ? AND id < ?))", date, date, id);
   }
-  const rows = await db.prepare(`SELECT id,created_at,spotify_id,song,artists,provider,${reports ? "category,status,request_id" : "outcome"}
-    FROM ${reports ? "lyric_reports" : "lyric_requests"} ${filters.length ? "WHERE " + filters.join(" AND ") : ""}
+  const rows = await db.prepare(`SELECT id,created_at,spotify_id,song,artists,provider,${reports ? "category,status,request_id," + reportSummary : "outcome"}
+    FROM ${reports ? "lyric_reports" : "lyric_requests"} r ${filters.length ? "WHERE " + filters.join(" AND ") : ""}
     ORDER BY created_at DESC,id DESC LIMIT 51`).bind(...values).all<Record<string, string>>();
   const items = rows.results.slice(0, 50);
   const last = items.at(-1);
   return { items, nextCursor: rows.results.length > 50 && last ? `${last.created_at}|${last.id}` : null };
 }
 async function reportDetail(db: Database, id: string) {
-  const row = await db.prepare("SELECT * FROM lyric_reports WHERE id=?").bind(id).first<{ id: string; created_at: string; status: string; request_id: string | null; data: string; diagnostics: string | null }>();
+  const row = await db.prepare(`SELECT id,created_at,status,request_id,data,diagnostics,group_key,${reportSummary}
+    FROM lyric_reports r WHERE id=?`).bind(id).first<{ id: string; created_at: string; status: string;
+      request_id: string | null; data: string; diagnostics: string | null; group_key: string | null; action: string;
+      autoBlockId: string | null; expiresAt: string | null; protectedUntil: string | null; reportCount: number }>();
   if (!row) throw new HttpError(404, "Report not found");
   const snapshots = await db.prepare("SELECT original,displayed FROM report_snapshots WHERE report_id=?").bind(id).first<{ original: string; displayed: string }>();
   const history = await db.prepare("SELECT created_at,status,note FROM report_history WHERE report_id=? ORDER BY created_at,id").bind(id).all();
   const diagnostics = row.diagnostics ? await hydrateOriginDiagnostics(db, JSON.parse(row.diagnostics))
     : row.request_id ? await loadDiagnostics(db, row.request_id) : null;
+  const related = row.group_key && row.reportCount > 1 ? (await db.prepare(`SELECT id,created_at FROM lyric_reports
+    WHERE group_key=? AND id<>? ORDER BY created_at DESC,id DESC LIMIT 50`).bind(row.group_key, id).all()).results : [];
   return { id: row.id, createdAt: row.created_at, ...JSON.parse(row.data), status: row.status,
+    action: row.action, autoBlockId: row.autoBlockId, expiresAt: row.expiresAt, protectedUntil: row.protectedUntil,
+    reportCount: row.reportCount, related,
     original: snapshots ? JSON.parse(snapshots.original) : null, displayed: snapshots ? JSON.parse(snapshots.displayed) : null,
     diagnostics, diagnosticsAvailable: diagnostics !== null, history: history.results };
 }
@@ -218,30 +233,38 @@ export async function feedbackResponse(request: Request, env: FeedbackEnv): Prom
       const input = await body(request);
       const submissionId = text(input.submissionId, 36);
       if (!uuid.test(submissionId)) throw new HttpError(400, "Invalid submission ID");
-      const previous = await db.prepare("SELECT id FROM lyric_reports WHERE submission_id=?").bind(submissionId).first<{ id: string }>();
-      if (previous) return json({ id: previous.id }, 200, headers);
+      const receipt = db.prepare(`SELECT id,${reportOutcome} FROM lyric_reports r WHERE submission_id=?`).bind(submissionId);
+      const previous = await receipt.first();
+      if (previous) return json(previous, 200, headers);
       await rateLimit(db, request, "report");
       await rateLimit(db, request, "report-global", 60);
       const payload = reportPayload(input);
-      const budget = await db.prepare(`INSERT INTO diagnostic_daily_budget(day,count) VALUES(?,1)
-        ON CONFLICT(day) DO UPDATE SET count=count+1 WHERE count<500 RETURNING count`)
-        .bind("reports:" + new Date().toISOString().slice(0, 10)).first<{ count: number }>();
-      if (!budget) throw new HttpError(429, "Daily report capacity reached; retry tomorrow");
+      const now = Date.now();
+      const created = new Date(now).toISOString();
+      const budgetKey = "reports:" + created.slice(0, 10);
       const { original, displayed, ...data } = payload;
       const id = crypto.randomUUID();
       const diagnostics = payload.requestId ? await loadDiagnostics(db, payload.requestId) : null;
-      await db.batch([
+      const actions = await automaticFeedback(db, id, now, clientNetwork(request), env.LYRICS_SESSION_SECRET, input.reportToken, payload);
+      const results = await db.batch([
         db.prepare(`INSERT INTO lyric_reports(id,submission_id,created_at,spotify_id,song,artists,provider,category,request_id,data,diagnostics,origin_run_id)
-          VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(submission_id) DO NOTHING`).bind(id, payload.submissionId, new Date().toISOString(), payload.track.id,
-          payload.track.name, payload.track.artists.join(", "), payload.source?.Provider ?? "unknown", payload.category, payload.requestId || null,
-          JSON.stringify(data), diagnostics ? JSON.stringify(diagnostics) : null, diagnostics?.originRunId ?? null),
-        db.prepare(`INSERT INTO report_snapshots(report_id,original,displayed) SELECT id,?,? FROM lyric_reports WHERE submission_id=?
-          ON CONFLICT(report_id) DO NOTHING`).bind(JSON.stringify(original), JSON.stringify(displayed), payload.submissionId),
-
+          SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM diagnostic_daily_budget WHERE day=? AND count>=500)
+          ON CONFLICT(submission_id) DO NOTHING`).bind(id, submissionId, created, payload.track.id, payload.track.name,
+            payload.track.artists.join(", "), payload.source?.Provider ?? "unknown", payload.category, payload.requestId || null,
+            JSON.stringify(data), diagnostics ? JSON.stringify(diagnostics) : null, diagnostics?.originRunId ?? null, budgetKey),
+        db.prepare(`INSERT INTO diagnostic_daily_budget(day,count) SELECT ?,1 WHERE changes()=1
+          ON CONFLICT(day) DO UPDATE SET count=count+1`).bind(budgetKey),
+        db.prepare(`INSERT INTO report_snapshots(report_id,original,displayed) SELECT id,?,? FROM lyric_reports WHERE id=?`)
+          .bind(JSON.stringify(original), JSON.stringify(displayed), id),
+        ...actions, receipt
       ]);
-      const saved = await db.prepare("SELECT id FROM lyric_reports WHERE submission_id=?").bind(payload.submissionId).first<{ id: string }>();
-      if (!saved) throw new Error("Missing committed report");
-      return json({ id: saved.id }, 201, headers);
+      const saved = results.at(-1)?.results[0];
+      if (!saved) {
+        const tomorrow = Math.ceil((86400_000 - now % 86400_000) / 1000);
+        return json({ error: "Daily report capacity reached; retry tomorrow", code: "daily_limit" }, 429,
+          { ...headers, "Retry-After": String(tomorrow) });
+      }
+      return json(saved, 201, headers);
     }
     if (!env.ADMIN_PASSWORD || !env.ADMIN_SESSION_SECRET || env.ADMIN_SESSION_SECRET.length < 32) throw new HttpError(503, "Admin authentication is not configured");
     if (request.method !== "GET") sameOrigin(request);
@@ -268,6 +291,12 @@ export async function feedbackResponse(request: Request, env: FeedbackEnv): Prom
       if (request.method === "GET") return json(blockRoute[1] ? await sourceBlockDetail(db, blockRoute[1]) : await listSourceBlocks(db, url));
       if (request.method === "PUT" && !blockRoute[1]) return json(await putSourceBlock(db, await body(request, 16000)));
       throw new HttpError(405, "Method not allowed");
+    }
+    const undo = /^\/admin\/api\/reports\/([a-f0-9-]+)\/undo$/.exec(url.pathname);
+    if (undo && request.method === "POST") {
+      const input = await body(request, 4096);
+      await undoAutomaticBlock(db, undo[1]!, input.blockId);
+      return json(await reportDetail(db, undo[1]!));
     }
     const match = /^\/admin\/api\/(reports|requests)(?:\/([a-f0-9-]+))?$/.exec(url.pathname);
     if (!match) throw new HttpError(404, "Not found");

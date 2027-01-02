@@ -78,6 +78,36 @@ function decode(value: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+// Bind a cached response to the exact track and rendition. The quota key is
+// opaque and cannot be used as a Spotify credential or a lyrics session.
+export type ReportProof = {
+  trackId: string; provider: string; lyricsType: string; lyricsHash: string;
+  requestId: string; retrievedAt: string;
+};
+function reportMessage(proof: ReportProof, subject: string) {
+  return encoder.encode(JSON.stringify(["lyrics-report:v1", proof.trackId, proof.provider,
+    proof.lyricsType, proof.lyricsHash, proof.requestId, proof.retrievedAt, subject]));
+}
+
+export async function issueReportToken(secret: string, accessToken: string, proof: ReportProof) {
+  const key = await keyFor(secret);
+  const subject = encode(new Uint8Array(await crypto.subtle.sign("HMAC", key,
+    encoder.encode("report-quota:v1:" + accessToken))));
+  const signature = await crypto.subtle.sign("HMAC", key, reportMessage(proof, subject));
+  return subject + "." + encode(new Uint8Array(signature));
+}
+
+export async function reportSubject(secret: string | undefined, value: unknown, proof: ReportProof, now: number) {
+  const age = now - Date.parse(proof.retrievedAt);
+  if (!secret || typeof value !== "string" || !/^[A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{43}$/.test(value)
+    || !Number.isFinite(age) || age < 0 || age > 30 * 86400_000) return;
+  const subject = value.slice(0, 43);
+  try {
+    const valid = await crypto.subtle.verify("HMAC", await keyFor(secret), decode(value.slice(44)), reportMessage(proof, subject));
+    if (valid) return subject;
+  } catch { /* A stale or malformed proof still permits ordinary feedback. */ }
+}
+
 type Claims = { v: 1; spotify: string; issuedAt: number; expiresAt: number };
 
 // Only called after Spotify returns usable lyrics for this exact bearer.

@@ -1,3 +1,4 @@
+import { hashLyrics } from "./diagnostics";
 import { RequestScheduler } from "./providers/request-scheduler";
 import { matchedTitle } from "./providers/matched-title";
 import { abortable, requestScope } from "./providers/request";
@@ -24,6 +25,9 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       let lineProbe: { scope: ReturnType<typeof requestScope>; spotify: Promise<Candidate>; lrclib?: Promise<Candidate> } | undefined;
       let metadata = suppliedTrackMetadata;
       const blocks = context.sourceBlocks ?? [];
+      const fallbackRank = { Static: 1, Line: 2, Syllable: 3 };
+      let fallback: Candidate | undefined;
+      let fallbackAttempt: ProviderAttempt | undefined;
       const finish = (result: Candidate | undefined) => {
         if (!result || context.signal?.aborted) return undefined;
         const lyrics = structuredClone(result[1]);
@@ -31,7 +35,8 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
         if (!source.MatchedTitle && matchedTitle(result[1])) source.MatchedTitle = matchedTitle(result[1])!;
         lyrics.Source = source;
         if (context.diagnostics) {
-          const selected = [...context.diagnostics.attempts].reverse().find(attempt => attempt.provider === result[0] && attempt.outcome === "success" && attempt.lyricsType === lyrics.Type);
+          const selected = result === fallback ? fallbackAttempt : [...context.diagnostics.attempts].reverse()
+            .find(attempt => attempt.provider === result[0] && attempt.outcome === "success" && attempt.lyricsType === lyrics.Type);
           if (selected) selected.selected = true;
           context.diagnostics.source = source;
           context.diagnostics.track = metadata ?? context.diagnostics.track;
@@ -68,6 +73,22 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
             throw new Error("Source blocked");
           }
           const candidate: Candidate = [name, lyrics];
+          // A reported rendition may only win after every unreported type has failed.
+          const automatic = blocks.find(block => block.autoHash && block.provider === attempt.source!.Provider
+            && block.lyricsType === lyrics.Type);
+          if (automatic) {
+            const changed = automatic.reviewDue && await hashLyrics(lyrics) !== automatic.autoHash;
+            if (automatic.reviewDue) context.onSourceReview?.(automatic, !!changed);
+            if (!changed) {
+              if (!fallback || fallbackRank[lyrics.Type] > fallbackRank[fallback[1].Type]) {
+                fallback = candidate;
+                fallbackAttempt = attempt;
+              }
+              attempt.outcome = "blocked";
+              attempt.blockAction = "filtered";
+              throw new Error("Reported source");
+            }
+          }
           if (lyrics.Type === "Static") staticLyrics.set(name, lyrics);
           if (stage === "syllable" && lyrics.Type === "Line") {
             savedLine ??= candidate;
@@ -97,7 +118,7 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
       if (metadata?.lookup === "apple") {
         const scope = requestScope(10_000, context);
         try { return finish(await run("applemusic", request => providers.applemusic.getLyrics(metadata!, request), scope)); }
-        catch { return undefined; }
+        catch { return finish(fallback); }
         finally { scope.cancel(); scope.dispose(); }
       }
 
@@ -247,7 +268,7 @@ export function createLyricsService(providers: ProviderClients): LyricsService {
         const lyrics = staticLyrics.get(source);
         if (lyrics?.Type === "Static") return finish([source, lyrics]);
       }
-      return undefined;
+      return finish(fallback);
     }
   };
 }

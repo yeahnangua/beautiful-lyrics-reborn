@@ -11,6 +11,8 @@ export type LyricsProvenance = {
   RequestId?: string;
   RetrievedAt?: string;
   LyricsHash?: string;
+  ReportToken?: string;
+  ReportFallback?: boolean;
 };
 export type TextMetadata = {
   Text: string;
@@ -94,6 +96,7 @@ export type RequestContext = {
   spicyLyricsKey?: string;
   scheduler?: import("./providers/request-scheduler").RequestScheduler;
   sourceBlocks?: readonly SourceBlock[];
+  onSourceReview?: (block: SourceBlock, changed: boolean) => void;
   signal?: AbortSignal;
   deadline?: number;
   trace?: ProviderAttempt;
@@ -223,6 +226,11 @@ export type RequestDiagnostics = {
   sourcePolicyStatus?: "applied" | "unavailable" | "unconfigured";
 };
 
-export type SourceBlock = { provider: string; lyricsType: BeautifulLyrics["Type"] };
+export type SourceBlock = {
+  provider: string;
+  lyricsType: BeautifulLyrics["Type"];
+  autoHash?: string;
+  reviewDue?: boolean;
+};
 
 export type { Contributor, SpicyAttribution } from "../../Universal/Types/Lyrics";

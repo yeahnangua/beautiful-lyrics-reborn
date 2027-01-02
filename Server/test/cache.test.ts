@@ -476,11 +476,18 @@ describe("Workers Cache content and request boundary", () => {
     const fixture = cacheFixture(service), controller = new AbortController();
     const first = fixture.call(request({}, auth.headers, controller.signal));
     const second = fixture.call();
-    await vi.waitFor(() => expect(fixture.fetch).toHaveBeenCalledTimes(2));
-    controller.abort();
-    expect(await (await first).text()).toBe("");
-    expect(sourceSignal?.aborted).toBe(false);
-    release();
+    try {
+      // The cache binding starts before the origin finishes decoding its request.
+      await vi.waitFor(() => {
+        expect(fixture.fetch).toHaveBeenCalledTimes(2);
+        expect(service.getLyrics).toHaveBeenCalledTimes(1);
+      });
+      controller.abort();
+      expect(await (await first).text()).toBe("");
+      expect(sourceSignal?.aborted).toBe(false);
+    } finally {
+      release();
+    }
     expect((await second).status).toBe(200);
     expect(service.getLyrics).toHaveBeenCalledTimes(1);
     await drain();

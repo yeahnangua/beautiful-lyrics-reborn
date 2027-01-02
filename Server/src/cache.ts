@@ -84,7 +84,11 @@ function normalizeBlocks(blocks: readonly SourceBlock[]): SourceBlock[] {
   for (const block of blocks) {
     if (!block || typeof block.provider !== "string" || !/^[a-z0-9._-]{1,50}$/.test(block.provider)
       || !lyricsTypes.includes(block.lyricsType)) throw new LyricsCacheError();
-    values.set(block.provider + ":" + block.lyricsType, { provider: block.provider, lyricsType: block.lyricsType });
+    if (block.autoHash !== undefined && !digestPattern.test(block.autoHash)) throw new LyricsCacheError();
+    values.set(block.provider + ":" + block.lyricsType, {
+      provider: block.provider, lyricsType: block.lyricsType,
+      ...(block.autoHash ? { autoHash: block.autoHash, ...(block.reviewDue ? { reviewDue: true } : {}) } : {})
+    });
   }
   return [...values].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([, block]) => block);
 }
@@ -148,7 +152,7 @@ export async function readOriginRequest(request: Request): Promise<OriginInput> 
 }
 
 export function stripRequestFields(lyrics: BeautifulLyrics): BeautifulLyrics {
-  const { RequestId: _id, RetrievedAt: _time, LyricsHash: _hash, ...content } = lyrics;
+  const { RequestId: _id, RetrievedAt: _time, LyricsHash: _hash, ReportToken: _token, ReportFallback: _fallback, ...content } = lyrics;
   return structuredClone(content) as BeautifulLyrics;
 }
 
@@ -174,7 +178,8 @@ export function isCacheableLyrics(value: unknown): value is BeautifulLyrics {
   }
   return !!source && typeof source.Provider === "string" && /^[a-z0-9._-]{1,50}$/.test(source.Provider)
     && (source.Transport === "direct" || source.Transport === "lyrically")
-    && !("RequestId" in lyrics) && !("RetrievedAt" in lyrics) && !("LyricsHash" in lyrics);
+    && !("RequestId" in lyrics) && !("RetrievedAt" in lyrics) && !("LyricsHash" in lyrics)
+    && !("ReportToken" in lyrics) && !("ReportFallback" in lyrics);
 }
 
 export async function readOriginResponse(response: Response, identity: CacheIdentity,

@@ -2,6 +2,38 @@ import { test, expect } from '@playwright/test';
 import { adminHtml } from '../../../Server/src/admin';
 import { sourceProviders } from '../../../Server/src/source-providers';
 
+test('grouped feedback can be undone from the inbox and the protection is visible on mobile', async ({ page }) => {
+  let restored = false;
+  const item = () => ({ id: 'latest', song: 'Song', artists: 'Artist', spotify_id: 'track', provider: 'spotify',
+    category: 'lyrics', status: 'resolved', reportCount: 3, action: restored ? 'revoked' : 'already_blocked',
+    autoBlockId: restored ? null : 'activation', protectedUntil: restored ? '2027-01-31T00:00:00Z' : null });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route('**/admin-fixture', route => route.fulfill({ contentType: 'text/html', body: adminHtml }));
+  await page.route('**/admin/api/**', async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (path === '/admin/api/reports') return route.fulfill({ json: { items: [item()] } });
+    if (path.endsWith('/undo')) {
+      expect(path).toBe('/admin/api/reports/latest/undo');
+      expect(request.method()).toBe('POST');
+      expect(request.postDataJSON()).toEqual({ blockId: 'activation' });
+      restored = true;
+    }
+    return route.fulfill({ json: { ...item(), track: { id: 'track', name: 'Song', artists: ['Artist'] },
+      source: { Provider: 'spotify' }, original: { Type: 'Line' }, history: [] } });
+  });
+  await page.goto('/admin-fixture');
+  await expect(page.locator('#rows')).toContainText('3 次');
+  const undo = page.locator('#rows').getByRole('button', { name: '撤销屏蔽' });
+  await undo.scrollIntoViewIfNeeded();
+  await expect(undo).toBeInViewport();
+  await undo.click();
+  await expect(page.locator('#rows')).toContainText('已撤销自动屏蔽');
+  await expect(undo).toHaveCount(0);
+  await page.locator('#rows').getByRole('button', { name: '查看' }).click();
+  await expect(page.locator('#metadata')).toContainText('恢复保护至');
+});
+
 test('every registered provider is selectable, filterable and blockable from feedback', async ({ page }) => {
   const writes: Record<string, unknown>[] = [], filters: string[] = [], errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));

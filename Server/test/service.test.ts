@@ -4,8 +4,10 @@ import { contentEqual } from "./lyrics-content";
 import { describe, expect, it, vi } from "vitest";
 import worker, { createWorker } from "../src/index";
 import { createLyricsService } from "../src/service";
+import { feedbackDatabase, openDatabase } from "../src/node/database";
+import { localOrigin } from "../src/node/cache";
 import { withMatchedTitle } from "../src/providers/matched-title";
-import type { ProviderClients, RequestDiagnostics, SourceBlock } from "../src/types";
+import type { BeautifulLyrics, ProviderClients, RequestDiagnostics, SourceBlock } from "../src/types";
 import { sourceProviders, lyricsTypes } from "../src/source-policy";
 
 function createProviders(): ProviderClients {
@@ -75,6 +77,72 @@ describe("per-type source blocks", () => {
   const track = { id: "track", name: "Song", artists: ["Artist"] };
   const line = { Type: "Line" as const, StartTime: 1, EndTime: 2, Content: [] };
   const plain = { Type: "Static" as const, Lines: [{ Text: "fallback" }] };
+  it("switches sources from a cached report and rechecks the real upstream fingerprint on SQLite", async ({ onTestFinished }) => {
+    const storage = openDatabase(":memory:", "migrations");
+    onTestFinished(() => storage.close());
+    const allow = { limit: async () => ({ success: true }) };
+    const runtime = { ...workerAuth.env, FEEDBACK_DB: feedbackDatabase(storage), LYRICS_CACHE_MODE: "local" as const,
+      REPORT_INGRESS_LIMITER: allow, LYRICS_POLICY_LIMITER: allow };
+    const providers = createProviders();
+    const upstream = vi.mocked(providers.netease.getSyllableLyrics).mockResolvedValue(wordLyrics("reported"));
+    vi.mocked(providers.spotify.getLyrics).mockResolvedValue(plain);
+    const service = createLyricsService(providers);
+    const origin = localOrigin(service, runtime, 1024 * 1024);
+    const app = createWorker(service, undefined, { origin: () => origin });
+    const base = "https://lyrics.test";
+    async function lookup(cache: string) {
+      const response = await app.fetch(new Request(base + "/lyrics/track?track_name=Song&artist_name=Artist",
+        { headers: workerAuth.headers }), runtime);
+      expect(response.headers.get("X-Lyrics-Cache")).toBe(cache);
+      return await response.json() as BeautifulLyrics;
+    }
+    const first = await lookup("miss");
+    const { ReportToken: reportToken, ...original } = await lookup("hit");
+    expect(first.ReportToken).toBeTruthy();
+    expect(reportToken).not.toBe(first.ReportToken);
+    const report = { submissionId: crypto.randomUUID(), track, category: "lyrics", original, displayed: original,
+      requestId: original.RequestId, retrievedAt: original.RetrievedAt, lyricsHash: original.LyricsHash,
+      source: original.Source, reportToken, playbackPosition: 0, lyricsOffset: 0, extensionVersion: "test", fromCache: true };
+    const submit = () => app.fetch(new Request(base + "/reports", { method: "POST",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(report) }), runtime).then(res => res.json());
+    const [saved, retry] = await Promise.all([submit(), submit()]);
+    expect(saved).toMatchObject({ action: "blocked" });
+    expect(retry).toEqual(saved);
+    expect(storage.prepare("SELECT count FROM diagnostic_daily_budget WHERE day LIKE 'reports:%'").get()).toMatchObject({ count: 1 });
+    const policy = () => app.fetch(new Request(base + "/lyrics-policy/track"), runtime).then(res => res.json());
+    expect(await policy()).toEqual({ blocks: [{ provider: "netease", lyricsType: "Syllable", kind: "auto" }] });
+    expect((await lookup("miss")).Source?.Provider).toBe("spotify");
+    expect((await lookup("hit")).Source?.Provider).toBe("spotify");
+
+    const expire = () => storage.exec("UPDATE source_blocks SET expires_at='2000-01-01'");
+    expire();
+    vi.mocked(providers.spotify.getLyrics).mockResolvedValue(undefined);
+    expect(await lookup("bypass")).toMatchObject({ ReportFallback: true, Source: { Provider: "netease" } });
+    expect(storage.prepare("SELECT expires_at FROM source_blocks").get()?.expires_at).not.toBe("2000-01-01");
+    expire();
+    upstream.mockResolvedValue(wordLyrics("corrected"));
+    const fixed = await lookup("bypass");
+    expect(fixed.LyricsHash).not.toEqual(original.LyricsHash);
+    expect(fixed.ReportFallback).toBeUndefined();
+    expect(await policy()).toEqual({ blocks: [] });
+    expect(await submit()).toMatchObject({ action: "revoked" });
+    expect(storage.prepare("SELECT count(*) n FROM source_block_history").get()).toMatchObject({ n: 3 });
+  });
+
+  it("prefers any allowed rendition over a reported one, retaining the latter as a last resort", async () => {
+    const providers = createProviders();
+    vi.mocked(providers.netease.getSyllableLyrics).mockResolvedValue(wordLyrics("reported"));
+    vi.mocked(providers.spotify.getLyrics).mockResolvedValueOnce(plain);
+    const service = createLyricsService(providers);
+    const block = { provider: "netease", lyricsType: "Syllable" as const, autoHash: "a".repeat(64) };
+    const lookup = (reviewDue: boolean, onSourceReview = vi.fn()) => service.getLyrics("track", "token", track,
+      undefined, { sourceBlocks: [{ ...block, reviewDue }], onSourceReview });
+    expect(await lookup(false)).toMatchObject({ Type: "Static", Source: { Provider: "spotify" } });
+    expect(await lookup(false)).toMatchObject({ Type: "Syllable", Source: { Provider: "netease" } });
+    const review = vi.fn();
+    expect(await lookup(true, review)).toMatchObject({ Type: "Syllable" });
+    expect(review).toHaveBeenCalledWith({ ...block, reviewDue: true }, true);
+  });
   it("skips blocked direct syllables and retains line fallback", async () => {
     const providers = createProviders();
     vi.mocked(providers.spotify.getLyrics).mockResolvedValue(line);

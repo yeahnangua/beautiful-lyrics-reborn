@@ -27,6 +27,8 @@ export type LyricsProvenance = {
   RequestId?: string;
   RetrievedAt?: string;
   LyricsHash?: string;
+  ReportToken?: string;
+  ReportFallback?: boolean;
 };
 // Finalized Lyric Structure
 type TimeMetadata = {

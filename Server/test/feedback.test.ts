@@ -9,6 +9,7 @@ import { feedbackResponse } from "../src/feedback";
 import { cleanupFeedback, loadDiagnostics, hashLyrics } from "../src/diagnostics";
 import { createWorker, type WorkerEnv } from "../src/index";
 import type { RequestDiagnostics, BeautifulLyrics } from "../src/types";
+import { reviewAutomaticBlock } from "../src/source-blocks";
 import { loadSourcePolicy } from "../src/source-policy";
 import type { LyricsService } from "../src/service";
 import { unpackOrigin } from "../src/origin-storage";
@@ -180,6 +181,157 @@ describe("source-block administration with real D1", () => {
   });
 });
 
+describe("automatic feedback with real local D1", () => {
+  async function capture(trackId = "track") {
+    const worker = createWorker({ getLyrics: async () => providerLyrics() });
+    const response = await worker.fetch(new Request(base + "/lyrics/" + trackId, { headers: auth.headers }),
+      env, {} as ExecutionContext);
+    const lyrics = await response.json() as BeautifulLyrics;
+    const { ReportToken: reportToken, RequestId: requestId, RetrievedAt: retrievedAt, LyricsHash: lyricsHash } = lyrics;
+    expect(reportToken).toBeTruthy();
+    return { ...payload(), track: { id: trackId, name: "Song", artists: [] }, category: "timing", source: lyrics.Source,
+      requestId, retrievedAt, lyricsHash, reportToken };
+  }
+  async function submit(input: Record<string, unknown>) {
+    const result = await call("/reports", "POST", input);
+    expect(result.ok).toBe(true);
+    return await result.json() as { id: string; action: string };
+  }
+  it("deduplicates concurrent reports, supports protected undo and rejects a stale undo", async () => {
+    const input = await capture();
+    const cookie = await login();
+    const second = { ...input, submissionId: crypto.randomUUID() };
+    const receipts = await Promise.all([submit(input), submit(second)]);
+    expect(receipts.map(item => item.action).sort()).toEqual(["already_blocked", "blocked"]);
+    expect(await submit(input)).toEqual(receipts[0]);
+    const activation = receipts.find(item => item.action === "blocked")!.id;
+    const inbox = await (await call("/admin/api/reports", "GET", undefined, cookie)).json() as any;
+    expect(inbox.items).toHaveLength(1);
+    expect(inbox.items[0]).toMatchObject({ reportCount: 2, autoBlockId: activation, status: "resolved" });
+    expect(await db.prepare("SELECT count(*) n FROM auto_block_events").first("n")).toBe(1);
+    expect(await db.prepare("SELECT count(*) n FROM source_block_history").first("n")).toBe(1);
+    expect(await loadSourcePolicy(db, "track")).toEqual([{ provider: "netease", lyricsType: "Static", autoHash: input.lyricsHash }]);
+    const url = "/admin/api/reports/" + inbox.items[0].id + "/undo";
+    const body = { blockId: activation };
+    expect((await call(url, "POST", body)).status).toBe(401);
+    const detail = await (await call(url, "POST", body, cookie)).json() as any;
+    expect(detail).toMatchObject({ action: "revoked", autoBlockId: null, protectedUntil: expect.any(String) });
+    expect(detail.history).toContainEqual(expect.objectContaining({ note: expect.stringContaining("撤销自动屏蔽") }));
+    expect(JSON.stringify(detail)).not.toContain(input.reportToken);
+    expect(detail.related).toHaveLength(1);
+    expect(await loadSourcePolicy(db, "track")).toEqual([]);
+    expect((await submit(input)).action).toBe("revoked");
+    const protectedReport = await submit({ ...input, submissionId: crypto.randomUUID() });
+    expect(protectedReport.action).toBe("protected");
+    const protectedDetail = await call("/admin/api/reports/" + protectedReport.id, "GET", undefined, cookie);
+    expect(await protectedDetail.json()).toMatchObject({ autoBlockId: null, protectedUntil: detail.protectedUntil });
+    await db.prepare("UPDATE source_block_history SET protected_until='2000-01-01' WHERE protected_until IS NOT NULL").run();
+    expect((await submit({ ...input, submissionId: crypto.randomUUID() })).action).toBe("blocked");
+    expect((await call(url, "POST", body, cookie)).status).toBe(409);
+    expect(await loadSourcePolicy(db, "track")).toHaveLength(1);
+  });
+  it("protects the restored fingerprint when an admin disables an auto rule in the source editor", async () => {
+    const input = await capture();
+    await submit(input);
+    const rule = { spotifyId: "track", provider: "netease", lyricsType: "Static", enabled: false, reason: "reviewed" };
+    const response = await call("/admin/api/source-blocks", "PUT", rule, await login());
+    expect(await response.json()).toMatchObject({ enabled: false, history: expect.arrayContaining([
+      expect.objectContaining({ enabled: false, protectedUntil: expect.any(String) })
+    ]) });
+    expect((await submit({ ...input, submissionId: crypto.randomUUID() })).action).toBe("protected");
+    expect(await loadSourcePolicy(db, "track")).toEqual([]);
+  });
+  it("only activates the report that fits the remaining daily capacity", async () => {
+    const day = "reports:" + new Date().toISOString().slice(0, 10);
+    await db.prepare("INSERT INTO diagnostic_daily_budget(day,count) VALUES(?,499)").bind(day).run();
+    const inputs = await Promise.all([capture("first"), capture("second")]);
+    const responses = await Promise.all(inputs.map(input => call("/reports", "POST", input)));
+    expect(responses.map(response => response.status).sort()).toEqual([201, 429]);
+    const limited = responses.find(response => response.status === 429)!;
+    expect(await limited.json()).toMatchObject({ code: "daily_limit" });
+    expect(Number(limited.headers.get("Retry-After"))).toBeGreaterThan(0);
+    const accepted = inputs[responses.findIndex(response => response.status === 201)]!;
+    expect((await submit(accepted)).action).toBe("blocked");
+    expect(await db.prepare("SELECT count FROM diagnostic_daily_budget WHERE day=?").bind(day).first("count")).toBe(500);
+    for (const table of ["lyric_reports", "report_snapshots", "source_blocks", "auto_block_events"]) {
+      expect(await db.prepare("SELECT count(*) n FROM " + table).first("n")).toBe(1);
+    }
+  });
+  it.each([
+    { dimension: "token", limit: 5, ageHours: 0 },
+    { dimension: "network", limit: 10, ageHours: 0 },
+    { dimension: "network", limit: 20, ageHours: 2 },
+    { dimension: "site", limit: 200, ageHours: 2 }
+  ])("limits $dimension after $limit activations and still saves feedback", async ({ dimension, limit, ageHours }) => {
+    const first = await submit(await capture("seed"));
+    const created = new Date(Date.now() - ageHours * 3600_000).toISOString();
+    // Fill the rolling window from a real activation, isolating the key being tested.
+    await db.prepare(`WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n<?)
+      INSERT INTO lyric_reports(id,submission_id,created_at,spotify_id,song,artists,provider,category,data)
+      SELECT 'prior'||n,'prior'||n,?,'song'||n,'Song','','netease','lyrics','{}' FROM seq`).bind(limit, created).run();
+    await db.prepare(`INSERT INTO auto_block_events(report_id,created_at,spotify_id,token_key,network_key)
+      SELECT r.id,r.created_at,r.spotify_id,CASE WHEN ?='token' THEN e.token_key ELSE r.id END,
+        CASE WHEN ?='network' THEN e.network_key ELSE r.id END FROM lyric_reports r
+      JOIN auto_block_events e ON e.report_id=? WHERE r.id LIKE 'prior%'`).bind(dimension, dimension, first.id).run();
+    await db.prepare("DELETE FROM auto_block_events WHERE report_id=?").bind(first.id).run();
+    const input = await capture();
+    expect((await submit(input)).action).toBe("limited");
+    expect(await loadSourcePolicy(db, "track")).toHaveLength(0);
+    expect(await db.prepare("SELECT count(*) n FROM auto_block_events").first("n")).toBe(limit);
+    const expired = new Date(Date.now() - (ageHours ? 25 : 2) * 3600_000).toISOString();
+    await db.prepare("UPDATE auto_block_events SET created_at=?").bind(expired).run();
+    expect((await submit({ ...input, submissionId: crypto.randomUUID() })).action).toBe("blocked");
+  });
+  it("keeps reports from a cached response after its 30-day proof expires", async () => {
+    const input = await capture();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(input.retrievedAt!) + 30 * 86400_000 + 1);
+    try {
+      expect((await submit(input)).action).toBe("recorded");
+      expect(await loadSourcePolicy(db, "track")).toEqual([]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+  it("stores legacy, mismatched and display-only reports without activating a rule", async () => {
+    const input = await capture();
+    for (const extra of [{ reportToken: undefined }, { category: "display" }, { lyricsHash: "a".repeat(64) },
+      { source: { Provider: "spotify", Transport: "direct" } }, { requestId: crypto.randomUUID() }]) {
+      expect((await submit({ ...input, submissionId: crypto.randomUUID(), ...extra })).action).toBe("recorded");
+    }
+    expect(await loadSourcePolicy(db, "track")).toEqual([]);
+  });
+  it("charges rolling quotas only for newly activated rules and preserves manual decisions", async () => {
+    const input = await capture();
+    const cookie = await login();
+    const { id } = await submit(input);
+    const manual = { spotifyId: "track", provider: "netease", lyricsType: "Static", enabled: true, reason: "manual" };
+    expect((await call("/admin/api/source-blocks", "PUT", manual, cookie)).ok).toBe(true);
+    expect((await call("/admin/api/reports/" + id + "/undo", "POST", { blockId: id }, cookie)).status).toBe(409);
+    expect((await submit({ ...input, submissionId: crypto.randomUUID() })).action).toBe("recorded");
+    expect(await loadSourcePolicy(db, "track")).toEqual([{ provider: "netease", lyricsType: "Static" }]);
+    const fresh = await capture("next");
+    await db.prepare("UPDATE auto_block_events SET spotify_id='next'").run();
+    expect((await submit(fresh)).action).toBe("blocked");
+    const other = await capture("other");
+    await db.prepare("UPDATE auto_block_events SET spotify_id='other'").run();
+    expect((await submit(other)).action).toBe("limited");
+    expect(await loadSourcePolicy(db, "other")).toEqual([]);
+  });
+  it("renews unchanged expired rules and retires updated lyrics with one audit entry per change", async () => {
+    await submit(await capture());
+    for (const changed of [false, true]) {
+      await db.prepare("UPDATE source_blocks SET expires_at='2000-01-01'").run();
+      const [due] = await loadSourcePolicy(db, "track");
+      expect(due?.reviewDue).toBe(true);
+      await Promise.all([reviewAutomaticBlock(db, "track", due!, changed), reviewAutomaticBlock(db, "track", due!, changed)]);
+      const policy = await loadSourcePolicy(db, "track");
+      expect(policy).toHaveLength(changed ? 0 : 1);
+      expect(policy[0]?.reviewDue).toBeUndefined();
+    }
+    expect(await db.prepare("SELECT count(*) n FROM source_block_history").first("n")).toBe(3);
+  });
+});
+
 describe("feedback with real local D1", () => {
   it("accepts empty optional fields, preserves snapshots, handles concurrent idempotent retries", async () => {
     const data = payload({ email: "", description: "", category: "" });
@@ -338,8 +490,9 @@ describe("feedback with real local D1", () => {
     const batch = vi.fn(db.batch.bind(db));
     env.FEEDBACK_DB = { prepare: db.prepare.bind(db), batch } as unknown as D1Database;
     expect((await call("/reports", "POST", payload({ requestId: crypto.randomUUID() }))).status).toBe(201);
-    const results = await batch.mock.results[0]!.value;
-    expect(results).toHaveLength(2);
+    expect(batch).toHaveBeenCalledTimes(1);
+    const saved = await db.prepare("SELECT diagnostics FROM lyric_reports").first();
+    expect(saved).toEqual({ diagnostics: null });
   });
   it("keeps a legacy request until its attempts fit within the daily cleanup limit", async () => {
     const now = Date.now();

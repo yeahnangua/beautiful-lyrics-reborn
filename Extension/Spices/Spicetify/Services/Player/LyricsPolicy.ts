@@ -4,17 +4,19 @@ import { lyricsOrigin } from "../../../AutoUpdate/LyricsOrigin.ts"
 import type { LyricsProvenance } from "@Universal/Types/Lyrics.ts"
 
 type CachedLyrics = LyricsProvenance & { Type: "Syllable" | "Line" | "Static" }
-export type SourceBlock = { provider: string; lyricsType: CachedLyrics["Type"] }
+export type SourceBlock = { provider: string; lyricsType: CachedLyrics["Type"]; kind?: "auto" | "manual" }
 
-export const IsCachedLyricsBlocked = (lyrics: CachedLyrics, blocks: readonly SourceBlock[]): boolean => (
-  blocks.length > 0 && (!lyrics.Source?.Provider || blocks.some(block => (
-    block.provider === lyrics.Source?.Provider && block.lyricsType === lyrics.Type
-  )))
-)
+export const CachedLyricsBlock = (lyrics: CachedLyrics, blocks: readonly SourceBlock[]) => {
+  if (!blocks.length) return
+  // Older entries without provenance cannot be checked against a manual rule.
+  if (!lyrics.Source?.Provider) return "manual"
+  const match = blocks.find(block => block.provider === lyrics.Source?.Provider && block.lyricsType === lyrics.Type)
+  if (match) return match.kind === "auto" ? "auto" : "manual"
+}
 
 // Query only when reusing a local response; fresh lyrics are already filtered by the Worker.
 const pendingPolicies = new Map<string, Promise<SourceBlock[]>>()
-export const ShouldRefreshCachedLyrics = async (spotifyId: string, lyrics: CachedLyrics, parent: AbortSignal): Promise<boolean> => {
+export const GetCachedLyricsBlock = async (spotifyId: string, lyrics: CachedLyrics, parent: AbortSignal) => {
   parent.throwIfAborted()
   try {
     let pending = pendingPolicies.get(spotifyId)
@@ -37,10 +39,10 @@ export const ShouldRefreshCachedLyrics = async (spotifyId: string, lyrics: Cache
       void pending.catch(() => {})
     }
     const blocks = await Abortable(parent, () => pending!)
-    return IsCachedLyricsBlocked(lyrics, blocks)
+    return CachedLyricsBlock(lyrics, blocks)
   } catch {
     // Preserve offline playback and compatibility with older servers.
-    return false
+    return undefined
   } finally {
     parent.throwIfAborted()
   }

@@ -2,7 +2,7 @@ import { Maid } from "@Universal/Modules/Maid.ts"
 import { PluginFetch as fetch } from "@Universal/Modules/Http.ts"
 import { lyricsOrigin } from "../../Spices/AutoUpdate/LyricsOrigin.ts"
 import { CreateAbortScope } from "@Universal/Modules/Async.ts"
-import { Song, SongDetails, SongLyrics, SongProviderLyrics, SongLyricsFromCache, HaveSongLyricsLoaded, SongChanged, SongLyricsLoaded, Timestamp } from "@Spices/Spicetify/Services/Player/mod.ts"
+import { RefreshReportedLyrics, Song, SongDetails, SongLyrics, SongProviderLyrics, SongLyricsFromCache, HaveSongLyricsLoaded, SongChanged, SongLyricsLoaded, Timestamp } from "@Spices/Spicetify/Services/Player/mod.ts"
 import { Spotify, SpotifyPlayer } from "@Spices/Spicetify/Services/Session.ts"
 import { GetLyricsOffset } from "./LyricsOffset.ts"
 import Build from "../../build.json" with { type: "json" }
@@ -19,10 +19,11 @@ export const CaptureLyricsFeedback = () => {
   const details = SongDetails?.IsLocal === false ? SongDetails : undefined
   const name = details?.Name || currentTrack?.name || Song.Id
   const artists = details?.Artists.map(artist => artist.Name) ?? currentTrack?.artists?.map(artist => artist.name).filter((name): name is string => !!name) ?? []
-  return structuredClone({ submissionId: crypto.randomUUID(), track: { id: Song.Id, name, artists },
+  const { ReportToken: reportToken, ...original } = SongProviderLyrics
+  return structuredClone({ reportToken, submissionId: crypto.randomUUID(), track: { id: Song.Id, name, artists },
     source: SongProviderLyrics.Source, requestId: SongProviderLyrics.RequestId, retrievedAt: SongProviderLyrics.RetrievedAt, lyricsHash: SongProviderLyrics.LyricsHash,
     playbackPosition: Timestamp, lyricsOffset: GetLyricsOffset(), extensionVersion: Build.Version, extensionBuild: GetBuildId(),
-    fromCache: SongLyricsFromCache, original: SongProviderLyrics, displayed: SongLyrics })
+    fromCache: SongLyricsFromCache, original, displayed: SongLyrics })
 }
 export const BindLyricsFeedbackButton = (container: HTMLElement, maid: Maid) => {
   const button = container.querySelector<HTMLButtonElement>(".LyricsFeedbackButton")!
@@ -48,7 +49,7 @@ export const BindLyricsFeedbackButton = (container: HTMLElement, maid: Maid) => 
     dialog.setAttribute("aria-labelledby", "BeautifulLyricsFeedbackTitle")
     const t = labels()
     dialog.innerHTML = `<form><h2 id="BeautifulLyricsFeedbackTitle">${t.feedback}</h2><p class="Track"></p><p class="Hint">${t.hint}</p>
-      <label>${t.category}<select name="category"><option value="other">${t.other}</option><option value="lyrics">${t.lyrics}</option><option value="timing">${t.timing}</option><option value="version">${t.version}</option><option value="display">${t.display}</option></select></label>
+      <label>${t.category}<select name="category" required><option value="" disabled selected>${t.choose}</option><option value="lyrics">${t.lyrics}</option><option value="timing">${t.timing}</option><option value="version">${t.version}</option><option value="display">${t.display}</option><option value="other">${t.other}</option></select></label>
       <label>${t.details}<textarea name="description" maxlength="2000" rows="4" placeholder="${t.detailsHint}"></textarea></label>
       <label>${t.email}<input name="email" type="email" maxlength="254" autocomplete="email" placeholder="${t.emailHint}"></label>
       <p class="Status" role="status" aria-live="polite"></p><div class="Actions"><button class="Cancel" type="button">${t.cancel}</button><button class="Submit" type="submit">${t.submit}</button></div></form>`
@@ -72,32 +73,49 @@ export const BindLyricsFeedbackButton = (container: HTMLElement, maid: Maid) => 
     dialogs.add(close)
     dialog.addEventListener("close", cleanup, { once: true })
     cancel.addEventListener("click", close)
+    const inputs = form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")
+    let pendingBody: string | undefined
     form.addEventListener("submit", async event => {
       event.preventDefault()
       if (submit.disabled || closed) return
       submit.disabled = true
       status.textContent = t.sending
-      const fields = new FormData(form)
+      // A timed-out request may already be committed. Retry the identical snapshot and submission ID.
+      if (!pendingBody) {
+        const fields = new FormData(form)
+        pendingBody = JSON.stringify({ ...captured, category: fields.get("category"), description: fields.get("description"), email: fields.get("email") })
+        for (const field of inputs) field.disabled = true
+      }
       const scope = CreateAbortScope(15_000, controller.signal)
       try {
-        const response = await fetch(lyricsOrigin() + "/reports", { method: "POST", headers: { "Content-Type": "application/json" }, signal: scope.Signal,
-          body: JSON.stringify({ ...captured, category: fields.get("category"), description: fields.get("description"), email: fields.get("email") }) })
+        const response = await fetch(lyricsOrigin() + "/reports", { method: "POST", headers: { "Content-Type": "application/json" },
+          signal: scope.Signal, body: pendingBody })
+        if (!response.ok && response.status < 500) {
+          pendingBody = undefined
+          for (const field of inputs) field.disabled = false
+        }
         if (response.status === 429) {
-          status.textContent = t.rateLimited
+          const error = await response.json().catch(() => undefined)
+          status.textContent = error?.code === "daily_limit" ? t.dailyLimit : t.rateLimited
           submit.disabled = false
           return
         }
         if (!response.ok) throw new Error(t.failed)
         const result = await response.json()
         if (typeof result.id !== "string") throw new Error(t.failed)
-        if (closed) return
-        status.textContent = `${t.saved} · ${result.id}`
-        for (const field of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>("input,select,textarea")) field.disabled = true
         submit.hidden = true
         cancel.textContent = t.done
+        const show = (message: string) => { if (!closed) status.textContent = message + " · " + result.id }
+        if ((result.action === "blocked" || result.action === "already_blocked") && captured.source) {
+          show(t.switching)
+          void RefreshReportedLyrics(captured.track.id, captured.source.Provider, captured.original.Type)
+            .then(outcome => show(t[outcome]), () => show(t.kept))
+        } else {
+          show(result.action === "protected" ? t.protected : result.action === "limited" ? t.limited : t.saved)
+        }
       } catch (error) {
         if (closed) return
-        status.textContent = error instanceof Error && error.name === "TimeoutError" ? t.timedOut : t.failed
+        status.textContent = scope.Signal.reason?.name === "TimeoutError" || (error instanceof Error && error.name === "TimeoutError") ? t.timedOut : t.failed
         submit.disabled = false
       } finally { scope.Destroy() }
     })

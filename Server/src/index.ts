@@ -1,4 +1,5 @@
 import { appendAttributionLyric } from "./attribution";
+import { issueReportToken } from "./lyrics-auth";
 import { feedbackResponse, type FeedbackEnv } from "./feedback";
 import { PluginFetch as fetch } from "../../Universal/Modules/Http";
 import { cleanupFeedback, logLyricsQuery } from "./diagnostics";
@@ -257,7 +258,10 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
             return new Response("Rate limited", { status: 429, headers: { ...headers, "Retry-After": "60" } });
           }
           if (!env.FEEDBACK_DB) throw new Error("Missing source policy database");
-          const response = jsonResponse({ blocks: await loadSourcePolicy(env.FEEDBACK_DB, spotifyId) });
+          const policy = await loadSourcePolicy(env.FEEDBACK_DB, spotifyId);
+          const response = jsonResponse({ blocks: policy.map(({ provider, lyricsType, autoHash }) => ({
+            provider, lyricsType, ...(autoHash ? { kind: "auto" } : {})
+          })) });
           response.headers.set("Cache-Control", "no-store");
           return response;
         } catch {
@@ -357,7 +361,7 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
           };
           for (let attempt = 0; attempt < 2; attempt++) {
             scope.Signal.throwIfAborted();
-            const bypass = env.LYRICS_CACHE_MODE === "off" || attempt > 0;
+            const bypass = env.LYRICS_CACHE_MODE === "off" || attempt > 0 || sourceBlocks.some(block => block.reviewDue);
             if (bypass) diagnostics.cache = "bypass";
             const originRunId = crypto.randomUUID();
             let corruptHit = false;
@@ -399,6 +403,10 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
                 lyrics.RequestId = diagnostics.id;
                 lyrics.RetrievedAt = diagnostics.startedAt;
                 lyrics.LyricsHash = entry.lyricsHash!;
+                if (sourceBlocks.some(block => block.autoHash && block.provider === lyrics!.Source?.Provider
+                  && block.lyricsType === lyrics!.Type && (!block.reviewDue || block.autoHash === entry.lyricsHash))) {
+                  lyrics.ReportFallback = true;
+                }
                 diagnostics.lyricsHash = entry.lyricsHash!;
                 if (lyrics.Source) diagnostics.source = lyrics.Source;
               }
@@ -439,6 +447,13 @@ export function createWorker(service: LyricsService, auth = createLyricsAuth(), 
         return emptyLyricsResponse({ ...cacheHeaders, "X-Lyrics-Result": confirmedNone ? "none" : "unconfirmed" });
       }
 
+      // Issue after cache lookup and diagnostics: shared entries never carry a caller's proof.
+      if (lyrics.Source && lyrics.LyricsHash && env.LYRICS_SESSION_SECRET) {
+        lyrics.ReportToken = await issueReportToken(env.LYRICS_SESSION_SECRET, accessToken, {
+          trackId, provider: lyrics.Source.Provider, lyricsType: lyrics.Type, lyricsHash: lyrics.LyricsHash,
+          requestId: diagnostics.id, retrievedAt: diagnostics.startedAt
+        });
+      }
       return jsonResponse(appendAttributionLyric(lyrics, metadata?.durationSeconds), { ...lyricsResponseHeaders, ...cacheHeaders });
     }
   } satisfies ExportedHandler<WorkerEnv>;

@@ -59,10 +59,11 @@ function providers(qqLyric?: string, appleLyrics?: unknown, redLyrics?: string):
   };
 }
 
-async function query(upstream: ProviderClients, appleMusicId?: string) {
+async function query(upstream: ProviderClients, appleMusicId?: string, lookup?: "apple") {
   const worker = createWorker(createLyricsService(upstream));
   const url = new URL("https://lyrics.test/lyrics/track?track_name=Song&artist_name=Artist");
   if (appleMusicId) url.searchParams.set("apple_id", appleMusicId);
+  if (lookup) url.searchParams.set("lookup", lookup);
   return worker.fetch!(new Request(url, {
     headers: { ...auth.headers }
   }), { ...auth.env, SPICY_LYRICS_KEY: "SPICY_SECRET" }, {} as ExecutionContext);
@@ -105,6 +106,19 @@ describe("Worker lyrics query logs", () => {
     expect(record.queries).toContainEqual(expect.objectContaining({ provider: "applemusic", found: true, selected: true,
       requests: [expect.objectContaining({ endpoint: "lyrics.paxsenix.org/apple-music/lyrics", operation: "lyrics", status: 200, result: "found" })] }));
     expect(text).not.toContain("APPLE_LYRIC_BODY_SECRET");
+  });
+
+  it("labels an Apple-only supplement failure while retaining the upstream error", async () => {
+    const applemusic = createAppleMusicProvider(async () => Response.json({ error: { code: 503 } }, { status: 503 }));
+    const response = await query({ ...providers(), applemusic }, "183919743", "apple");
+    expect(response.headers.get("X-Lyrics-Result")).toBe("unconfirmed");
+    expect(console.log).toHaveBeenCalledTimes(1);
+    const record = JSON.parse(vi.mocked(console.log).mock.calls[0]![0] as string);
+    expect(record).toMatchObject({
+      message: expect.stringMatching(/^\[lyrics-query\] Song — Artist \| applemusic 补查失败 \| \d+ms$/),
+      outcome: "none",
+      queries: [{ provider: "applemusic", outcome: "failed", requests: [{ status: 503, result: "http_error" }] }]
+    });
   });
 
   it.each([

@@ -14,12 +14,13 @@ export function logLyricsQuery(record: RequestDiagnostics, lyricsType?: Beautifu
   }[record.outcome];
   const source = record.outcome === "success" ? summaryText(record.source?.Provider) || "未知" : "无";
   const type = lyricsType && { Syllable: "逐字", Line: "逐行", Static: "纯文本" }[lyricsType];
+  const appleSupplementFailed = record.track.lookup === "apple" && (record.outcome === "none" || record.outcome === "failed");
   // Workers Logs uses these top-level fields for the Message and Level columns.
   const message = [
     `[${event}] ${title}${artists ? ` — ${artists}` : ""}`,
-    outcome,
+    appleSupplementFailed ? "applemusic 补查失败" : outcome,
     ...(record.cache === "hit" && record.outcome === "success" ? ["命中缓存"] : []),
-    `来源：${source}`,
+    ...(appleSupplementFailed ? [] : [`来源：${source}`]),
     ...(record.outcome === "success" && type ? [type] : []),
     `${Math.round(record.durationMs)}ms`
   ].join(" | ");

@@ -21,8 +21,9 @@ runs `PublishRelease.mjs --cdn-only` on `main`. This publishes immutable files t
 Compose's `release-sync` service checks the branch every five minutes. It switches
 the mounted directory after verifying the complete snapshot.
 
-**Build and Publish Server Image** tests and publishes the Linux amd64 server
-independently. Changes to shared code trigger both workflows. Each workflow
+**Build and Publish Server Image** tests the Linux AMD64 and ARM64 server images
+independently and publishes both under the same commit SHA and `latest` tags.
+Changes to shared code trigger both workflows. Each workflow
 also supports manual runs on `main`. See the [standalone server guide](standalone-server.md)
 for Docker Hub credentials and deployment.
 

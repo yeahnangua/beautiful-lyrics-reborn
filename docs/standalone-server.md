@@ -1,6 +1,8 @@
 # 独立歌词服务
 
-[Docker Hub](https://hub.docker.com/r/yeahnangua/beautiful-lyrics-reborn-server) 提供 Linux amd64 镜像。Node.js 24 进程直接处理请求，使用本地 SQLite、内存缓存和限流，无需 Cloudflare 账号、D1、Analytics Engine、Redis 或外部数据库。Spotify 会话验证和各歌词源仍需要访问外网。
+[Docker Hub](https://hub.docker.com/r/yeahnangua/beautiful-lyrics-reborn-server) 上新发布的 `latest` 和完整提交 SHA 标签都支持 `linux/amd64` 和 `linux/arm64`。Docker 拉取时自动选择本机架构，Apple Silicon 上默认使用 ARM64。
+
+Node.js 24 进程直接处理请求，使用本地 SQLite、内存缓存和限流，无需 Cloudflare 账号、D1、Analytics Engine、Redis 或外部数据库。Spotify 会话验证和各歌词源仍需要访问外网。
 
 ## 启动
 
@@ -84,7 +86,7 @@ curl -fsS http://127.0.0.1:8787/Release/latest.json
 在空白的测试实例上执行 `node Server/Tasks/SmokeServer.mjs` 验证 API。追加服务地址和清单路径可同时校验两条下载路由与资源哈希，例如 `node Server/Tasks/SmokeServer.mjs http://127.0.0.1:8787 /srv/lyrics-releases/current/latest.json`。该检查会提交一条测试统计。
 
 - **Build and Publish Extension** 在插件代码变更时构建和测试插件，在 `main` 发布到 `releases` 分支，验证 jsDelivr 并更新 Marketplace 加载器。主包、全屏包和配套资源通过同步进程更新，服务容器可继续运行。
-- **Build and Publish Server Image** 在服务端和镜像相关文件变更时构建并测试 Linux amd64 镜像，在 `main` 推送完整提交 SHA 和 `latest` 标签。服务端升级需要拉取镜像并重建容器。
+- **Build and Publish Server Image** 在服务端和镜像相关文件变更时构建 AMD64 和 ARM64 镜像，分别启动容器并运行冒烟测试。两者通过后，`main` 上的工作流先推送完整提交 SHA 标签，确认 Docker Hub 的清单包含两个架构，再更新 `latest` 并核对两个标签的清单。服务端升级需要拉取镜像并重建容器。
 - 修改 `Universal/` 共享代码会触发两条工作流。两者都支持从 `main` 手动运行。
 
 在 [Docker Hub](https://app.docker.com/settings/personal-access-tokens) 创建读写令牌，保存到 [Actions secrets](https://github.com/yeahnangua/beautiful-lyrics-reborn/settings/secrets/actions) 的 `DOCKERHUB_TOKEN`。用户名默认为仓库所有者，可设置 `DOCKERHUB_USERNAME` 覆盖。缺少令牌时，镜像工作流提供保留一天的测试镜像下载。
